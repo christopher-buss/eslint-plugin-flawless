@@ -45,6 +45,9 @@ const valid: Array<ValidTestCase> = [
 	// One more extension is removed for a second comparison.
 	{ filename: "foo.spec.ts", code: "export default class Foo {}" },
 	{ filename: "luau.d.ts", code: "declare const luau: string; export default luau;" },
+	{ filename: "foo.ts", code: "export default function foo(): void;" },
+	// A processor virtual file uses its virtual name.
+	{ filename: "docs/README.md/foo.ts", code: "export default class Foo {}" },
 	{ filename: "index.ts", code: "export default class Anything {}" },
 	// A top-level named export cancels the check.
 	{
@@ -146,6 +149,16 @@ const invalid: Array<InvalidTestCase> = [
 		filename: "foo.d.ts",
 		code: "declare function bar(): void; export default bar;",
 		errors: [{ data: { exported: "bar" }, messageId }],
+	},
+	{
+		filename: "foo.ts",
+		code: "export default function bar(): void;",
+		errors: [{ data: { exported: "bar" }, messageId }],
+	},
+	{
+		filename: "docs/README.md/0.ts",
+		code: "export default class Foo {}",
+		errors: [{ data: { exported: "Foo" }, messageId }],
 	},
 	{
 		filename: "foo.ts",

@@ -47,6 +47,11 @@ with these changes:
 - Only top-level named exports stop the check. A named export in a
   `declare module` block does not change the result for the file.
 - The report is on the default export, not at the start of the file.
+- A bodiless default function (`export default function foo(): void;`) counts as
+  a function. S3317 ignores it.
+- The rule removes only a real extension for the second comparison. S3317 uses
+  `slice(0, lastIndexOf('.'))`, so for a name with one dot it removes the last
+  character: `fo` matches `foo.ts`.
 
 ## Examples
 

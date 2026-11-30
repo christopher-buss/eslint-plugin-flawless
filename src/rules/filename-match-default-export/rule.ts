@@ -23,14 +23,13 @@ const messages = {
  * an identifier with exactly one class, function or `const` definition.
  *
  * @param node - The top-level default export.
- * @param context - The rule context, for scope lookup.
+ * @param scope - The scope of the default export.
  * @returns The exported name, or `undefined` when the export has no such name.
  */
 function getExportedName(
-	node: TSESTree.ExportDefaultDeclaration,
-	context: FlawlessRuleContext<MessageIds, Options>,
+	{ declaration }: TSESTree.ExportDefaultDeclaration,
+	scope: TSESLint.Scope.Scope,
 ): string | undefined {
-	const { declaration } = node;
 	if (
 		declaration.type === AST_NODE_TYPES.ClassDeclaration ||
 		declaration.type === AST_NODE_TYPES.FunctionDeclaration ||
@@ -43,7 +42,7 @@ function getExportedName(
 		return undefined;
 	}
 
-	const variable = ASTUtils.findVariable(context.sourceCode.getScope(node), declaration);
+	const variable = ASTUtils.findVariable(scope, declaration);
 	if (variable?.defs.length !== 1) {
 		return undefined;
 	}
@@ -53,13 +52,13 @@ function getExportedName(
 		return undefined;
 	}
 
-	const isCounted =
+	const isNamedDefinition =
 		definition.type === TSESLint.Scope.DefinitionType.ClassName ||
 		definition.type === TSESLint.Scope.DefinitionType.FunctionName ||
 		(definition.type === TSESLint.Scope.DefinitionType.Variable &&
 			definition.parent.kind === "const");
 
-	return isCounted ? declaration.name : undefined;
+	return isNamedDefinition ? declaration.name : undefined;
 }
 
 /**
@@ -107,32 +106,20 @@ function createOnce(context: FlawlessRuleContext<MessageIds, Options>): Flawless
 			defaultExport = undefined;
 			hasNamedExport = false;
 		},
-		"ExportAllDeclaration": (node): void => {
-			if (node.parent.type === AST_NODE_TYPES.Program) {
-				hasNamedExport = true;
-			}
-		},
-		"ExportDefaultDeclaration": (node): void => {
-			if (node.parent.type === AST_NODE_TYPES.Program) {
-				defaultExport = node;
-			}
-		},
-		"ExportNamedDeclaration": (node): void => {
-			if (node.parent.type === AST_NODE_TYPES.Program) {
-				hasNamedExport = true;
-			}
-		},
 		"Program:exit": (): void => {
 			if (defaultExport === undefined || hasNamedExport) {
 				return;
 			}
 
-			const fileName = context.physicalFilename || context.filename;
+			const fileName = context.filename;
 			if (path.parse(fileName).name === "index") {
 				return;
 			}
 
-			const exported = getExportedName(defaultExport, context);
+			const exported = getExportedName(
+				defaultExport,
+				context.sourceCode.getScope(defaultExport),
+			);
 			if (exported === undefined || matchesFileName(exported, fileName)) {
 				return;
 			}
@@ -142,6 +129,12 @@ function createOnce(context: FlawlessRuleContext<MessageIds, Options>): Flawless
 				messageId: MESSAGE_ID,
 				node: defaultExport,
 			});
+		},
+		"Program > ExportAllDeclaration, Program > ExportNamedDeclaration": (): void => {
+			hasNamedExport = true;
+		},
+		"Program > ExportDefaultDeclaration": (node: TSESTree.ExportDefaultDeclaration): void => {
+			defaultExport = node;
 		},
 	};
 }
