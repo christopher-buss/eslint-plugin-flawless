@@ -77,6 +77,7 @@ const MAX_MEMBER_TYPES = 64;
 // versions against full diagnostics before enabling loop replay on them.
 const LOOP_REPLAY_VERSIONS = new Set(["5.9", "6.0"]);
 // Compiler hosts can resolve module name literals from TypeScript 5.0.
+const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 const RESOLVES_LITERALS = Number(ts.versionMajorMinor.split(".", 1)[0]) >= 5;
 const EMIT_FLAGS =
 	ts.NodeBuilderFlags.MultilineObjectLiterals |
@@ -697,6 +698,8 @@ interface SharedHost {
 	readonly files: ReadonlyMap<string, ts.SourceFile>;
 	readonly moduleResolution: ts.ModuleResolutionCache;
 	readonly parsedReferences: ReadonlyMap<string, ts.ParsedCommandLine>;
+	/** Whether the parser program used the source of project references. */
+	readonly useSourceOfProjectReferenceRedirect: boolean;
 }
 
 function fileKey(name: string): string {
@@ -729,6 +732,157 @@ interface ReceivingCall {
 /** The parts of a program that the compiler does not make public. */
 interface ProgramInternals extends ts.Program {
 	readonly getModuleResolutionCache?: () => ts.ModuleResolutionCache | undefined;
+	readonly isSourceOfProjectReferenceRedirect?: (fileName: string) => boolean;
+}
+
+/** The compiler host hook that the compiler does not make public. */
+interface CompilerHostInternals extends ts.CompilerHost {
+	useSourceOfProjectReferenceRedirect?: () => boolean;
+}
+
+/**
+ * Builds programs that differ from `old` only in the text of `source`. Host
+ * state is shared by every program built from the same parser program.
+ * @param old - The parser's program.
+ * @param source - The file whose text each program replaces.
+ * @returns A function that creates a program for a replacement text.
+ */
+export function speculativeProgramFactory(
+	old: ts.Program,
+	source: ts.SourceFile,
+): (text: string) => ts.Program {
+	const {
+		base,
+		directoryExists,
+		fileExists,
+		files,
+		moduleResolution,
+		parsedReferences,
+		useSourceOfProjectReferenceRedirect,
+	} = sharedHost(old);
+	const target = fileKey(source.fileName);
+	const projectReferences = old.getProjectReferences();
+	let { text } = source;
+	const host: CompilerHostInternals = {
+		...base,
+		directoryExists,
+		fileExists: (name) => files.has(fileKey(name)) || fileExists(name),
+		getCurrentDirectory: () => old.getCurrentDirectory(),
+		getModuleResolutionCache: () => moduleResolution,
+		getParsedCommandLine: (name) => parsedReferences.get(fileKey(name)),
+		getSourceFile(name, languageVersion, onError, shouldCreate) {
+			const key = fileKey(name);
+			if (key === target) {
+				return ts.createSourceFile(name, text, languageVersion, true);
+			}
+
+			const existing:
+				| (ts.SourceFile & {
+						redirectInfo?: { unredirected: ts.SourceFile };
+				  })
+				| undefined = files.get(key) ?? old.getSourceFile(name);
+			// TypeScript forbids returning a package redirect from a compiler
+			// host. This internal compatibility detail stays confined here.
+			return (
+				existing?.redirectInfo?.unredirected ??
+				existing ??
+				base.getSourceFile(name, languageVersion, onError, shouldCreate)
+			);
+		},
+		readFile: (name) => {
+			const key = fileKey(name);
+			return key === target ? text : (files.get(key)?.text ?? base.readFile(name));
+		},
+	};
+	if (useSourceOfProjectReferenceRedirect) {
+		host.useSourceOfProjectReferenceRedirect = () => true;
+	}
+
+	const programOptions: ts.CreateProgramOptions = {
+		host,
+		oldProgram: old,
+		options: old.getCompilerOptions(),
+		rootNames: old.getRootFileNames(),
+	};
+	if (projectReferences !== undefined) {
+		programOptions.projectReferences = projectReferences;
+	}
+
+	// createProgram uses the host's resolution cache only when the host also
+	// resolves modules. Otherwise each program makes a new cache and reads
+	// each package.json again to find the module format of each file. This is
+	// the default resolution of the compiler, with the shared cache. The cache
+	// belongs to one parser program, so it holds at most the resolutions of
+	// that program's files.
+	if (RESOLVES_LITERALS) {
+		host.resolveModuleNameLiterals = (
+			...[literals, containingFile, redirectedReference, options, containingSourceFile]
+		) => {
+			const modeOptions = redirectedReference?.commandLine.options ?? options;
+			const resolved = new Map<string, ts.ResolvedModuleWithFailedLookupLocations>();
+			return literals.map((literal) => {
+				const mode = ts.getModeForUsageLocation(containingSourceFile, literal, modeOptions);
+				const key = `${mode ?? ""}|${literal.text}`;
+				let resolution = resolved.get(key);
+				if (resolution === undefined) {
+					resolution = ts.resolveModuleName(
+						literal.text,
+						containingFile,
+						options,
+						host,
+						moduleResolution,
+						redirectedReference,
+						mode,
+					);
+					resolved.set(key, resolution);
+				}
+
+				return resolution;
+			});
+		};
+	}
+
+	return (replacement) => {
+		// createProgram reads every file synchronously, so the shared host
+		// never serves two texts to one program.
+		text = replacement;
+		const program = ts.createProgram(programOptions);
+		// Types from another file set are not proof, so do not compare them.
+		const programFiles = program.getSourceFiles();
+		if (
+			programFiles.length !== files.size ||
+			programFiles.some((file) => !files.has(fileKey(file.fileName)))
+		) {
+			throw new Error("The speculative program has another file set");
+		}
+
+		return program;
+	};
+}
+
+/**
+ * A language service resolves imports into a referenced project to its source
+ * files; a plain program resolves them to the project's build output. The
+ * program does not expose its mode, but it reports a source file of a
+ * reference as redirected only in the first mode.
+ * @param old - The parser's program.
+ * @param references - The parsed command lines of the program's references.
+ * @returns Whether the program used the source files of its references.
+ */
+function usesReferenceSources(
+	old: ProgramInternals,
+	references: Iterable<ts.ParsedCommandLine>,
+): boolean {
+	for (const { fileNames } of references) {
+		const sourceFile = fileNames.find(
+			(name) => !name.endsWith(".json") && !DECLARATION_FILE.test(name),
+		);
+		if (sourceFile !== undefined) {
+			return old.isSourceOfProjectReferenceRedirect?.(sourceFile) === true;
+		}
+	}
+
+	return false;
 }
 
 function memoize(read: (name: string) => boolean): (name: string) => boolean {
@@ -791,108 +945,13 @@ function sharedHost(old: ts.Program): SharedHost {
 					options,
 				),
 		parsedReferences,
+		useSourceOfProjectReferenceRedirect: usesReferenceSources(
+			withInternals,
+			parsedReferences.values(),
+		),
 	};
 	sharedHosts.set(old, host);
 	return host;
-}
-
-/**
- * Builds programs that differ from `old` only in the text of `source`. Host
- * state is shared by every program built from the same parser program.
- * @param old - The parser's program.
- * @param source - The file whose text each program replaces.
- * @returns A function that creates a program for a replacement text.
- */
-function speculativeProgramFactory(
-	old: ts.Program,
-	source: ts.SourceFile,
-): (text: string) => ts.Program {
-	const { base, directoryExists, fileExists, files, moduleResolution, parsedReferences } =
-		sharedHost(old);
-	const target = fileKey(source.fileName);
-	const projectReferences = old.getProjectReferences();
-	let { text } = source;
-	const host: ts.CompilerHost = {
-		...base,
-		directoryExists,
-		fileExists: (name) => files.has(fileKey(name)) || fileExists(name),
-		getCurrentDirectory: () => old.getCurrentDirectory(),
-		getModuleResolutionCache: () => moduleResolution,
-		getParsedCommandLine: (name) => parsedReferences.get(fileKey(name)),
-		getSourceFile(name, languageVersion, onError, shouldCreate) {
-			const key = fileKey(name);
-			if (key === target) {
-				return ts.createSourceFile(name, text, languageVersion, true);
-			}
-
-			const existing:
-				| (ts.SourceFile & {
-						redirectInfo?: { unredirected: ts.SourceFile };
-				  })
-				| undefined = files.get(key) ?? old.getSourceFile(name);
-			// TypeScript forbids returning a package redirect from a compiler
-			// host. This internal compatibility detail stays confined here.
-			return (
-				existing?.redirectInfo?.unredirected ??
-				existing ??
-				base.getSourceFile(name, languageVersion, onError, shouldCreate)
-			);
-		},
-		readFile: (name) => {
-			const key = fileKey(name);
-			return key === target ? text : (files.get(key)?.text ?? base.readFile(name));
-		},
-	};
-	const programOptions: ts.CreateProgramOptions = {
-		host,
-		oldProgram: old,
-		options: old.getCompilerOptions(),
-		rootNames: old.getRootFileNames(),
-	};
-	if (projectReferences !== undefined) {
-		programOptions.projectReferences = projectReferences;
-	}
-
-	// createProgram uses the host's resolution cache only when the host also
-	// resolves modules. Otherwise each program makes a new cache and reads
-	// each package.json again to find the module format of each file. This is
-	// the default resolution of the compiler, with the shared cache. The cache
-	// belongs to one parser program, so it holds at most the resolutions of
-	// that program's files.
-	if (RESOLVES_LITERALS) {
-		host.resolveModuleNameLiterals = (
-			...[literals, containingFile, redirectedReference, options, containingSourceFile]
-		) => {
-			const modeOptions = redirectedReference?.commandLine.options ?? options;
-			const resolved = new Map<string, ts.ResolvedModuleWithFailedLookupLocations>();
-			return literals.map((literal) => {
-				const mode = ts.getModeForUsageLocation(containingSourceFile, literal, modeOptions);
-				const key = `${mode ?? ""}|${literal.text}`;
-				let resolution = resolved.get(key);
-				if (resolution === undefined) {
-					resolution = ts.resolveModuleName(
-						literal.text,
-						containingFile,
-						options,
-						host,
-						moduleResolution,
-						redirectedReference,
-						mode,
-					);
-					resolved.set(key, resolution);
-				}
-
-				return resolution;
-			});
-		};
-	}
-
-	return (replacement) => {
-		// createProgram reads every file synchronously, so the shared host
-		// never serves two texts to one program.
-		text = replacement;
-		return ts.createProgram(programOptions);
-	};
 }
 
 function removeRanges(text: string, ranges: ReadonlyArray<readonly [number, number]>): string {

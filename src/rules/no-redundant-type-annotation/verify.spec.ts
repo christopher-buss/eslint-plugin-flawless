@@ -7,7 +7,12 @@ import { describe, expect, it } from "vitest";
 
 import { regressions } from "./regressions.ts";
 import { noRedundantTypeAnnotation } from "./rule.ts";
-import { COMPILER_FAILURE, FOREIGN_COMPILER, verifyAnnotations } from "./verify.ts";
+import {
+	COMPILER_FAILURE,
+	FOREIGN_COMPILER,
+	speculativeProgramFactory,
+	verifyAnnotations,
+} from "./verify.ts";
 import type { Candidate } from "./verify.ts";
 
 const directory = path.resolve(__dirname, "../../../fixtures");
@@ -635,5 +640,101 @@ const isOdd = (n: number): boolean => n !== 0 && isEven(n - 1);`;
 		]);
 		expect(accepted).toHaveLength(2);
 		expect(compilerProblems(code, accepted)).toStrictEqual([]);
+	});
+});
+
+describe("project references", () => {
+	const fixtures = path.join(directory, "no-redundant-type-annotation");
+	const layouts = [
+		["without build output", path.join(fixtures, "project-references")],
+		["with stale build output", path.join(fixtures, "project-references-stale")],
+	] as const;
+
+	/**
+	 * Builds the app program as a language service does: imports into the
+	 * referenced project resolve to its source files.
+	 * @param root - The fixture directory that holds `app` and `lib`.
+	 * @param useSource - Whether to resolve references to their source.
+	 * @returns The program and the app's source file.
+	 */
+	function referencing(
+		root: string,
+		useSource: boolean,
+	): { program: ts.Program; source: ts.SourceFile } {
+		const config = ts.getParsedCommandLineOfConfigFile(
+			path.join(root, "app", "tsconfig.json"),
+			{},
+			{ ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+		)!;
+		const host: ts.CompilerHost & { useSourceOfProjectReferenceRedirect?: () => boolean } =
+			ts.createCompilerHost(config.options, true);
+		if (useSource) {
+			host.useSourceOfProjectReferenceRedirect = () => true;
+		}
+
+		const program = ts.createProgram({
+			host,
+			options: config.options,
+			projectReferences: config.projectReferences!,
+			rootNames: config.fileNames,
+		});
+		const source = program.getSourceFile(path.join(root, "app", "src", "main.ts"))!;
+		return { program, source };
+	}
+
+	function fileSet(program: ts.Program, except: string): Array<string> {
+		return program
+			.getSourceFiles()
+			.map(({ fileName }) => path.resolve(fileName))
+			.filter((name) => name !== path.resolve(except))
+			.sort();
+	}
+
+	it.each(layouts)("reports an import type annotation %s", (_, root) => {
+		const linter = new TSESLint.Linter({ configType: "flat" });
+		const filename = path.join(root, "app", "src", "main.ts");
+		const code = ts.sys.readFile(filename)!;
+		const messages = linter.verify(
+			code,
+			{
+				files: ["**/*.ts"],
+				languageOptions: { parser, parserOptions: projectServiceOptions },
+				plugins: { flawless: { rules: { redundant: noRedundantTypeAnnotation } } },
+				rules: { "flawless/redundant": "error" },
+			},
+			filename,
+		);
+		expect(messages.map(({ messageId }) => messageId)).toStrictEqual(["redundant"]);
+		expect(messages[0]?.fix !== undefined).toBe(projectServiceSharesCompiler);
+	});
+
+	it.each(layouts)("keeps the parser's file set %s", (_, root) => {
+		for (const useSource of [true, false]) {
+			const { program, source } = referencing(root, useSource);
+			const speculate = speculativeProgramFactory(program, source);
+			const edited = speculate(source.text.replace(': import("../../lib/src/a").A', ""));
+			expect(fileSet(edited, source.fileName)).toStrictEqual(
+				fileSet(program, source.fileName),
+			);
+		}
+	});
+
+	it("accepts the removal from a program that uses source files", () => {
+		const { program, source } = referencing(layouts[1][1], true);
+		const candidates: Array<Candidate> = [];
+		source.forEachChild(function visit(node): void {
+			if (ts.isVariableDeclaration(node) && node.type !== undefined) {
+				candidates.push({
+					owner: node,
+					range: [
+						source.text.lastIndexOf(":", node.type.getStart(source)),
+						node.type.end,
+					],
+				});
+			}
+
+			node.forEachChild(visit);
+		});
+		expect(verifyAnnotations(program, source, candidates).accepted).toHaveLength(1);
 	});
 });
