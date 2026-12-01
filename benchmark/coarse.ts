@@ -18,6 +18,10 @@ export const COARSE: Array<CoarseEntry> = [
 		ruleId: "cognitive-complexity",
 		testPath: "./cases/all/cognitive-complexity.tsx",
 	},
+	{
+		ruleId: "filename-match-default-export",
+		testPath: "./cases/all/filename-match-default-export.tsx",
+	},
 	{ ruleId: "jsx-shorthand-boolean", testPath: "./cases/all/jsx-shorthand-boolean.tsx" },
 	{ ruleId: "jsx-shorthand-fragment", testPath: "./cases/all/jsx-shorthand-fragment.tsx" },
 	{
