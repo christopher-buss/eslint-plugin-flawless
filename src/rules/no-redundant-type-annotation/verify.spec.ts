@@ -724,7 +724,7 @@ describe("project references", () => {
 
 	/**
 	 * Lists the files of a program, except one.
-	 * @param program - The program.
+	 * @param program - The program whose source files to list.
 	 * @param except - The file to leave out.
 	 * @returns The sorted absolute file names.
 	 */
