@@ -618,7 +618,12 @@ and each pass verifies further candidates after earlier fixes have been applied.
 If the compiler fails during verification, the annotations are left alone and
 not reported. Files with no candidates create no speculative program.
 Speculative programs reuse the parser program's resolved project references,
-module resolution cache, and file system lookups.
+module resolution cache, and file system lookups. They resolve imports into a
+referenced project as the parser program did: to its source files under a
+language service such as `parserOptions.projectService`, else to its build
+output. If a speculative program loads files that the parser program does not,
+or drops a file that can change other types, the rule does not verify the
+removals it checks.
 
 Verification needs the parser and this plugin to load the same copy of
 `typescript`. TypeScript numbers nodes and symbols with module-level counters,
