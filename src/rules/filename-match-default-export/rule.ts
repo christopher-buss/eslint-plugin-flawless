@@ -14,6 +14,8 @@ export type MessageIds = typeof MESSAGE_ID;
 
 export type Options = [];
 
+const INDEX_DECLARATION_FILE = /^index\.d\.[cm]?ts$/;
+
 const messages = {
 	[MESSAGE_ID]: 'Rename this file to "{{exported}}"',
 };
@@ -98,21 +100,31 @@ function matchesFileName(exported: string, fileName: string): boolean {
  * @returns The rule listener.
  */
 function createOnce(context: FlawlessRuleContext<MessageIds, Options>): FlawlessRuleListener {
-	let defaultExport: TSESTree.ExportDefaultDeclaration | undefined;
-	let hasNamedExport = false;
-
 	return {
-		"before": () => {
-			defaultExport = undefined;
-			hasNamedExport = false;
-		},
-		"Program:exit": (): void => {
-			if (defaultExport === undefined || hasNamedExport) {
+		Program: (program): void => {
+			let defaultExport: TSESTree.ExportDefaultDeclaration | undefined;
+			for (const statement of program.body) {
+				if (
+					statement.type === AST_NODE_TYPES.ExportAllDeclaration ||
+					statement.type === AST_NODE_TYPES.ExportNamedDeclaration
+				) {
+					return;
+				}
+
+				if (statement.type === AST_NODE_TYPES.ExportDefaultDeclaration) {
+					defaultExport = statement;
+				}
+			}
+
+			if (defaultExport === undefined) {
 				return;
 			}
 
 			const fileName = context.filename;
-			if (path.parse(fileName).name === "index") {
+			if (
+				path.parse(fileName).name === "index" ||
+				INDEX_DECLARATION_FILE.test(path.basename(fileName))
+			) {
 				return;
 			}
 
@@ -129,12 +141,6 @@ function createOnce(context: FlawlessRuleContext<MessageIds, Options>): Flawless
 				messageId: MESSAGE_ID,
 				node: defaultExport,
 			});
-		},
-		"Program > ExportAllDeclaration, Program > ExportNamedDeclaration": (): void => {
-			hasNamedExport = true;
-		},
-		"Program > ExportDefaultDeclaration": (node: TSESTree.ExportDefaultDeclaration): void => {
-			defaultExport = node;
 		},
 	};
 }

@@ -49,6 +49,7 @@ const valid: Array<ValidTestCase> = [
 	// A processor virtual file uses its virtual name.
 	{ filename: "docs/README.md/foo.ts", code: "export default class Foo {}" },
 	{ filename: "index.ts", code: "export default class Anything {}" },
+	{ filename: "index.d.ts", code: "declare class Anything {} export default Anything;" },
 	// A top-level named export cancels the check.
 	{
 		filename: "foo.ts",
@@ -82,6 +83,9 @@ const valid: Array<ValidTestCase> = [
 		`,
 	},
 	{ filename: "foo.ts", code: "import bar from './bar'; export default bar;" },
+	{ filename: "foo.ts", code: "type Bar = string; export default Bar;" },
+	{ filename: "foo.ts", code: "interface Bar {} export default Bar;" },
+	{ filename: "foo.ts", code: "enum Bar { A } export default Bar;" },
 	{ filename: "foo.ts", code: "export default 1 + 2;" },
 	// An unresolved name has no definition.
 	{ filename: "foo.ts", code: "export default bar;" },
@@ -101,6 +105,24 @@ const invalid: Array<InvalidTestCase> = [
 		filename: "foo.ts",
 		code: "export default class Bar {}",
 		errors: [{ column: 1, data: { exported: "Bar" }, line: 1, messageId }],
+	},
+	{
+		filename: "foo.ts",
+		code: unindent`
+			export default class Bar {
+				public readonly id = 1;
+			}
+		`,
+		errors: [
+			{
+				column: 1,
+				data: { exported: "Bar" },
+				endColumn: 2,
+				endLine: 3,
+				line: 1,
+				messageId,
+			},
+		],
 	},
 	{
 		filename: "foo.ts",

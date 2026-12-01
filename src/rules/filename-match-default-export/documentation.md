@@ -26,6 +26,7 @@ The rule does not check a file when:
 - the file has a top-level named export (`export const`, `export { … }`,
   `export … from` or `export *`)
 - the file name, without its extension, is `index`
+- the file is `index.d.ts`, `index.d.mts` or `index.d.cts`
 
 Names are compared without case, after the rule removes `_` and `-` from both
 names and `.` from the file name. Thus `MyClass` matches `my-class.ts`,
@@ -49,9 +50,10 @@ with these changes:
 - The report is on the default export, not at the start of the file.
 - A bodiless default function (`export default function foo(): void;`) counts as
   a function. S3317 ignores it.
-- The rule removes only a real extension for the second comparison. S3317 uses
-  `slice(0, lastIndexOf('.'))`, so for a name with one dot it removes the last
-  character: `fo` matches `foo.ts`.
+- The rule removes only a real extension for the second comparison. In S3317, a
+  file name with one dot loses its last character, so `fo` matches `foo.ts`.
+- The rule does not check a declaration file named `index.d.ts`, `index.d.mts`
+  or `index.d.cts`. S3317 checks it.
 
 ## Examples
 

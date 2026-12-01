@@ -258,6 +258,18 @@ describe("oxlint integration", { timeout: 30_000 }, () => {
 		expect(fixed).toContain("export default file");
 	});
 
+	it("filename-match-default-export reports a default export that differs from the file name", () => {
+		const { diagnostics } = runOxlint({
+			code: "export default class Bar {}\n",
+			filename: "file.ts",
+			rule: "filename-match-default-export",
+		});
+
+		expect(diagnostics).toHaveLength(1);
+		expect(diagnostics[0]?.code).toBe("flawless(filename-match-default-export)");
+		expect(diagnostics[0]?.message).toContain('"Bar"');
+	});
+
 	it("no-shared-mocks reports a shared mock but not a module mock factory's", () => {
 		// Both halves lean on scope-manager references under oxlint's runtime:
 		// `shared` is observed from a test, `plumbing` only from the factory.
