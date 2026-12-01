@@ -210,15 +210,16 @@ export function verifyAnnotations<C extends Candidate>(
 					throw err;
 				}
 
-				// Only the removals in this program are not verified. Check
-				// each alone, so one removal does not reject the others.
-				const alone =
-					group.length === 1
-						? new Map<C, string>()
-						: new Map(group.flatMap((candidate) => [...check([candidate])]));
-				return alone.size > 0
-					? alone
-					: new Map(group.map((candidate) => [candidate, err.message]));
+				// Only a removal of a module specifier can change the file set,
+				// so blame those removals and let the caller re-check the rest.
+				// This creates no extra program.
+				const blamed = group.filter(({ range }) => removesImportType(source, range));
+				return new Map(
+					(blamed.length > 0 ? blamed : group).map((candidate) => [
+						candidate,
+						err.message,
+					]),
+				);
 			}
 
 			const edited = modified.getSourceFile(source.fileName);
@@ -987,6 +988,27 @@ function sharedHost(old: ts.Program): SharedHost {
 	};
 	sharedHosts.set(old, host);
 	return host;
+}
+
+/**
+ * Finds whether a removed range contains an import type, which names a module.
+ * @param source - The original source file.
+ * @param range - The removed range.
+ * @returns Whether the range contains an import type.
+ */
+function removesImportType(
+	source: ts.SourceFile,
+	[start, end]: readonly [number, number],
+): boolean {
+	function visit(node: ts.Node): boolean {
+		if (node.end <= start || node.getStart(source) >= end) {
+			return false;
+		}
+
+		return ts.isImportTypeNode(node) || (ts.forEachChild(node, visit) ?? false);
+	}
+
+	return visit(source);
 }
 
 function removeRanges(text: string, ranges: ReadonlyArray<readonly [number, number]>): string {
