@@ -13,7 +13,7 @@ import {
 	speculativeProgramFactory,
 	verifyAnnotations,
 } from "./verify.ts";
-import type { Candidate } from "./verify.ts";
+import type { Candidate, CompilerHostInternals } from "./verify.ts";
 
 const directory = path.resolve(__dirname, "../../../fixtures");
 
@@ -51,12 +51,14 @@ const verifiedRegressions = regressions.filter(
  * @param code - The unsaved source text.
  * @param extra - Unsaved dependency files included in the program.
  * @param options - Compiler options for this check.
+ * @param extraRoots - Whether the dependency files are root files.
  * @returns The program, its source, and possible annotation removals.
  */
 function project(
 	code: string,
 	extra: ReadonlyMap<string, string> = new Map(),
 	options: ts.CompilerOptions = {},
+	extraRoots = true,
 ): {
 	candidates: Array<Candidate>;
 	program: ts.Program;
@@ -88,7 +90,7 @@ function project(
 			readFile: (name) => files.get(name) ?? base.readFile(name),
 		},
 		options: compilerOptions,
-		rootNames: [...files.keys()],
+		rootNames: extraRoots ? [...files.keys()] : [filename],
 	});
 	const source = program.getSourceFile(filename)!;
 	const candidates: Array<Candidate> = [];
@@ -129,6 +131,26 @@ function compilerProblems(code: string, removals: ReadonlyArray<Candidate>): Rea
 	return program.getSemanticDiagnostics(source).map((diagnostic) => {
 		return `TS${diagnostic.code}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
 	});
+}
+
+/**
+ * Lints code with the rule through the parser's project service.
+ * @param code - The source text.
+ * @param filename - The file the code belongs to.
+ * @returns The lint messages.
+ */
+function lint(code: string, filename: string): Array<TSESLint.Linter.LintMessage> {
+	const linter = new TSESLint.Linter({ configType: "flat" });
+	return linter.verify(
+		code,
+		{
+			files: ["**/*.ts"],
+			languageOptions: { parser, parserOptions: projectServiceOptions },
+			plugins: { flawless: { rules: { redundant: noRedundantTypeAnnotation } } },
+			rules: { "flawless/redundant": "error" },
+		},
+		filename,
+	);
 }
 
 describe("annotation verification", () => {
@@ -197,51 +219,23 @@ describe("annotation verification", () => {
 	});
 
 	it("verifies an unsaved file from the parser's project service", () => {
-		const linter = new TSESLint.Linter({ configType: "flat" });
 		// Keep the variable local: isolatedDeclarations requires annotations
 		// on exported variables.
 		const code = "declare function read(): string; const value: string = read(); export {};";
-		const messages = linter.verify(
-			code,
-			{
-				files: ["**/*.ts"],
-				languageOptions: {
-					parser,
-					parserOptions: projectServiceOptions,
-				},
-
-				plugins: { flawless: { rules: { redundant: noRedundantTypeAnnotation } } },
-				rules: { "flawless/redundant": "error" },
-			},
-			path.join(directory, "file.ts"),
-		);
+		const messages = lint(code, path.join(directory, "file.ts"));
 		expect(messages).toHaveLength(1);
 		expect(messages[0]?.messageId).toBe("redundant");
 		expect(messages[0]?.fix !== undefined).toBe(projectServiceSharesCompiler);
 	});
 
 	it("reports candidates past the work limit without a fix", () => {
-		const linter = new TSESLint.Linter({ configType: "flat" });
 		// Keep the variables local: isolatedDeclarations requires annotations
 		// on exported variables.
 		const code = `declare function read(): string;\n${Array.from(
 			{ length: 15 },
 			(_, index) => `const value${index}: string = read();`,
 		).join("\n")}\nexport {};`;
-		const messages = linter.verify(
-			code,
-			{
-				files: ["**/*.ts"],
-				languageOptions: {
-					parser,
-					parserOptions: projectServiceOptions,
-				},
-
-				plugins: { flawless: { rules: { redundant: noRedundantTypeAnnotation } } },
-				rules: { "flawless/redundant": "error" },
-			},
-			path.join(directory, "file.ts"),
-		);
+		const messages = lint(code, path.join(directory, "file.ts"));
 		expect(messages).toHaveLength(15);
 		expect(messages.filter(({ fix }) => fix !== undefined)).toHaveLength(
 			projectServiceSharesCompiler ? 10 : 0,
@@ -533,6 +527,52 @@ const flat = list.flatMap(((item: string) => [item]));`;
 		expect(accepted[0]!.owner.name!.getText(source)).toBe("safe");
 	});
 
+	describe("files that a removal drops", () => {
+		const types = path.join(directory, "types.ts");
+		const impl = path.join(directory, "impl.ts");
+		const code = `declare function mk(): import("./impl.js").Impl;
+const a: import("./types.js").T = mk();
+const b: number = Number("2");`;
+
+		it("accepts a removal that drops a module without augmentations", () => {
+			const { candidates, program, source } = project(
+				code,
+				new Map([
+					[impl, "export interface Impl { a: string }"],
+					[types, 'export type T = import("./impl.js").Impl;'],
+				]),
+				{},
+				false,
+			);
+			const { accepted } = verifyAnnotations(program, source, candidates);
+			expect(accepted.map(({ owner }) => owner.name!.getText(source))).toStrictEqual([
+				"a",
+				"b",
+			]);
+		});
+
+		it("does not verify a removal that drops a global augmentation", () => {
+			const { candidates, program, source } = project(
+				code,
+				new Map([
+					[impl, "export interface Impl { a: string }"],
+					[
+						types,
+						'export type T = import("./impl.js").Impl;\ndeclare global { interface Dropped { a: string } }',
+					],
+				]),
+				{},
+				false,
+			);
+			const { accepted, rejected } = verifyAnnotations(program, source, candidates);
+			expect(accepted.map(({ owner }) => owner.name!.getText(source))).toStrictEqual(["b"]);
+			expect(
+				rejected.map(({ candidate }) => candidate.owner.name!.getText(source)),
+			).toStrictEqual(["a"]);
+			expect(rejected[0]!.reason).not.toContain(COMPILER_FAILURE);
+		});
+	});
+
 	it("bounds work in files with many candidates", () => {
 		const code = `declare function read(): string;\n${Array.from(
 			{ length: 40 },
@@ -651,13 +691,14 @@ describe("project references", () => {
 	] as const;
 
 	/**
-	 * Builds the app program as a language service does: imports into the
-	 * referenced project resolve to its source files.
+	 * Builds the app program. With `useSource`, imports into the referenced
+	 * project resolve to its source files, as in a language service; else they
+	 * resolve to its build output, as in a plain program.
 	 * @param root - The fixture directory that holds `app` and `lib`.
 	 * @param useSource - Whether to resolve references to their source.
 	 * @returns The program and the app's source file.
 	 */
-	function referencing(
+	function appProgram(
 		root: string,
 		useSource: boolean,
 	): { program: ts.Program; source: ts.SourceFile } {
@@ -666,8 +707,7 @@ describe("project references", () => {
 			{},
 			{ ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
 		)!;
-		const host: ts.CompilerHost & { useSourceOfProjectReferenceRedirect?: () => boolean } =
-			ts.createCompilerHost(config.options, true);
+		const host: CompilerHostInternals = ts.createCompilerHost(config.options, true);
 		if (useSource) {
 			host.useSourceOfProjectReferenceRedirect = () => true;
 		}
@@ -682,6 +722,12 @@ describe("project references", () => {
 		return { program, source };
 	}
 
+	/**
+	 * Lists the files of a program, except one.
+	 * @param program - The program.
+	 * @param except - The file to leave out.
+	 * @returns The sorted absolute file names.
+	 */
 	function fileSet(program: ts.Program, except: string): Array<string> {
 		return program
 			.getSourceFiles()
@@ -691,36 +737,32 @@ describe("project references", () => {
 	}
 
 	it.each(layouts)("reports an import type annotation %s", (_, root) => {
-		const linter = new TSESLint.Linter({ configType: "flat" });
 		const filename = path.join(root, "app", "src", "main.ts");
 		const code = ts.sys.readFile(filename)!;
-		const messages = linter.verify(
-			code,
-			{
-				files: ["**/*.ts"],
-				languageOptions: { parser, parserOptions: projectServiceOptions },
-				plugins: { flawless: { rules: { redundant: noRedundantTypeAnnotation } } },
-				rules: { "flawless/redundant": "error" },
-			},
-			filename,
-		);
+		const messages = lint(code, filename);
 		expect(messages.map(({ messageId }) => messageId)).toStrictEqual(["redundant"]);
-		expect(messages[0]?.fix !== undefined).toBe(projectServiceSharesCompiler);
-	});
-
-	it.each(layouts)("keeps the parser's file set %s", (_, root) => {
-		for (const useSource of [true, false]) {
-			const { program, source } = referencing(root, useSource);
-			const speculate = speculativeProgramFactory(program, source);
-			const edited = speculate(source.text.replace(': import("../../lib/src/a").A', ""));
-			expect(fileSet(edited, source.fileName)).toStrictEqual(
-				fileSet(program, source.fileName),
-			);
+		const fix = messages[0]?.fix;
+		expect(fix !== undefined).toBe(projectServiceSharesCompiler);
+		if (fix !== undefined) {
+			const fixed = code.slice(0, fix.range[0]) + fix.text + code.slice(fix.range[1]);
+			expect(fixed).toBe(code.replace(': import("../../lib/src/a").A', ""));
 		}
 	});
 
+	it.each(
+		layouts.flatMap(([name, root]) => [
+			[`${name} from source files`, root, true] as const,
+			[`${name} from build output`, root, false] as const,
+		]),
+	)("keeps the parser's file set %s", (_, root, useSource) => {
+		const { program, source } = appProgram(root, useSource);
+		const speculate = speculativeProgramFactory(program, source);
+		const edited = speculate(source.text.replace(': import("../../lib/src/a").A', ""));
+		expect(fileSet(edited, source.fileName)).toStrictEqual(fileSet(program, source.fileName));
+	});
+
 	it("accepts the removal from a program that uses source files", () => {
-		const { program, source } = referencing(layouts[1][1], true);
+		const { program, source } = appProgram(layouts[1][1], true);
 		const candidates: Array<Candidate> = [];
 		source.forEachChild(function visit(node): void {
 			if (ts.isVariableDeclaration(node) && node.type !== undefined) {

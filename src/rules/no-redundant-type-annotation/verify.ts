@@ -76,8 +76,8 @@ const MAX_MEMBER_TYPES = 64;
 // Query order is compiler behavior, not a public contract. Validate new
 // versions against full diagnostics before enabling loop replay on them.
 const LOOP_REPLAY_VERSIONS = new Set(["5.9", "6.0"]);
-// Compiler hosts can resolve module name literals from TypeScript 5.0.
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
+// Compiler hosts can resolve module name literals from TypeScript 5.0.
 const RESOLVES_LITERALS = Number(ts.versionMajorMinor.split(".", 1)[0]) >= 5;
 const EMIT_FLAGS =
 	ts.NodeBuilderFlags.MultilineObjectLiterals |
@@ -202,7 +202,25 @@ export function verifyAnnotations<C extends Candidate>(
 		);
 		function check(group: ReadonlyArray<C>): Map<C, string> {
 			const ranges = group.map(({ range }) => range).sort((a, b) => a[0] - b[0]);
-			const modified = speculate(removeRanges(source.text, ranges));
+			let modified: ts.Program;
+			try {
+				modified = speculate(removeRanges(source.text, ranges));
+			} catch (err) {
+				if (!(err instanceof FileSetError)) {
+					throw err;
+				}
+
+				// Only the removals in this program are not verified. Check
+				// each alone, so one removal does not reject the others.
+				const alone =
+					group.length === 1
+						? new Map<C, string>()
+						: new Map(group.flatMap((candidate) => [...check([candidate])]));
+				return alone.size > 0
+					? alone
+					: new Map(group.map((candidate) => [candidate, err.message]));
+			}
+
 			const edited = modified.getSourceFile(source.fileName);
 			if (edited === undefined) {
 				throw new Error("The speculative program lost the source file");
@@ -699,7 +717,7 @@ interface SharedHost {
 	readonly moduleResolution: ts.ModuleResolutionCache;
 	readonly parsedReferences: ReadonlyMap<string, ts.ParsedCommandLine>;
 	/** Whether the parser program used the source of project references. */
-	readonly useSourceOfProjectReferenceRedirect: boolean;
+	readonly usesReferenceSources: boolean;
 }
 
 function fileKey(name: string): string {
@@ -720,6 +738,11 @@ function fileKey(name: string): string {
 // not resolve stays unresolved in speculative programs as well.
 const sharedHosts = new WeakMap<ts.Program, SharedHost>();
 
+/** The compiler host hook that the compiler does not make public. */
+export interface CompilerHostInternals extends ts.CompilerHost {
+	useSourceOfProjectReferenceRedirect?: () => boolean;
+}
+
 /**
  * The call that receives the callback whose parameter a candidate annotates.
  */
@@ -735,10 +758,8 @@ interface ProgramInternals extends ts.Program {
 	readonly isSourceOfProjectReferenceRedirect?: (fileName: string) => boolean;
 }
 
-/** The compiler host hook that the compiler does not make public. */
-interface CompilerHostInternals extends ts.CompilerHost {
-	useSourceOfProjectReferenceRedirect?: () => boolean;
-}
+/** A speculative program whose file set differs from the parser program's. */
+class FileSetError extends Error {}
 
 /**
  * Builds programs that differ from `old` only in the text of `source`. Host
@@ -758,7 +779,7 @@ export function speculativeProgramFactory(
 		files,
 		moduleResolution,
 		parsedReferences,
-		useSourceOfProjectReferenceRedirect,
+		usesReferenceSources: useSources,
 	} = sharedHost(old);
 	const target = fileKey(source.fileName);
 	const projectReferences = old.getProjectReferences();
@@ -794,7 +815,7 @@ export function speculativeProgramFactory(
 			return key === target ? text : (files.get(key)?.text ?? base.readFile(name));
 		},
 	};
-	if (useSourceOfProjectReferenceRedirect) {
+	if (useSources) {
 		host.useSourceOfProjectReferenceRedirect = () => true;
 	}
 
@@ -848,12 +869,15 @@ export function speculativeProgramFactory(
 		text = replacement;
 		const program = ts.createProgram(programOptions);
 		// Types from another file set are not proof, so do not compare them.
+		// The edit can drop a module that cannot change other types.
 		const programFiles = program.getSourceFiles();
+		const kept = new Set(programFiles.map(({ fileName }) => fileKey(fileName)));
 		if (
-			programFiles.length !== files.size ||
-			programFiles.some((file) => !files.has(fileKey(file.fileName)))
+			programFiles.some((file) => !files.has(fileKey(file.fileName))) ||
+			(kept.size !== files.size &&
+				[...files].some(([key, file]) => !kept.has(key) && !isInertModule(file)))
 		) {
-			throw new Error("The speculative program has another file set");
+			throw new FileSetError("The speculative program has another file set");
 		}
 
 		return program;
@@ -861,10 +885,24 @@ export function speculativeProgramFactory(
 }
 
 /**
- * A language service resolves imports into a referenced project to its source
- * files; a plain program resolves them to the project's build output. The
- * program does not expose its mode, but it reports a source file of a
- * reference as redirected only in the first mode.
+ * Finds whether dropping a file from a program cannot change other types.
+ * @param file - A file of the parser program.
+ * @returns Whether the file is a module without augmentations.
+ */
+function isInertModule(file: ts.SourceFile): boolean {
+	// The compiler collects `declare global` and `declare module` augmentations
+	// here, but does not make the property public.
+	const { moduleAugmentations } = file as ts.SourceFile & {
+		readonly moduleAugmentations?: ReadonlyArray<ts.Node>;
+	};
+	return ts.isExternalModule(file) && moduleAugmentations?.length === 0;
+}
+
+/**
+ * Finds whether a program resolved imports into its referenced projects to
+ * their source files, as a language service does, or to their build output,
+ * as a plain program does. The program does not expose this mode, but it
+ * reports a source file of a reference as redirected only in the first mode.
  * @param old - The parser's program.
  * @param references - The parsed command lines of the program's references.
  * @returns Whether the program used the source files of its references.
@@ -945,10 +983,7 @@ function sharedHost(old: ts.Program): SharedHost {
 					options,
 				),
 		parsedReferences,
-		useSourceOfProjectReferenceRedirect: usesReferenceSources(
-			withInternals,
-			parsedReferences.values(),
-		),
+		usesReferenceSources: usesReferenceSources(withInternals, parsedReferences.values()),
 	};
 	sharedHosts.set(old, host);
 	return host;
