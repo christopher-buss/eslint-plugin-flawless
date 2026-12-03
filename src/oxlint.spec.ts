@@ -468,7 +468,31 @@ describe("oxlint integration", { timeout: 30_000 }, () => {
 
 		expect(diagnostics).toHaveLength(1);
 		expect(diagnostics[0]?.code).toBe("flawless(no-conditional-empty-object-spread)");
-		expect(diagnostics[0]?.message).toContain("conditional empty-object spread");
+		expect(diagnostics[0]?.message).toContain("hides property omission");
+	});
+
+	it("no-conditional-empty-object-spread reports every form without type information", () => {
+		const { diagnostics } = runOxlint({
+			code: [
+				"declare const enabled: boolean;",
+				"declare const timeout: number;",
+				"const o = {",
+				"\t...(enabled ? {} : { timeout }),",
+				"\t...(enabled && { timeout }),",
+				"\t...(enabled ? { timeout } : undefined),",
+				"\t...(enabled ? { timeout } : null),",
+				"\t...(enabled ? { timeout } : { retries: 1 }),",
+				"};",
+				"",
+			].join("\n"),
+			filename: "file.ts",
+			rule: "no-conditional-empty-object-spread",
+		});
+
+		expect(diagnostics).toHaveLength(4);
+		expect(diagnostics.every(({ message }) => message.includes("separate statements"))).toBe(
+			true,
+		);
 	});
 
 	it("no-unsafe-dictionary-type reports an unsafe aliased dictionary value", () => {

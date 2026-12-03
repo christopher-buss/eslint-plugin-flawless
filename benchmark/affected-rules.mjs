@@ -62,8 +62,11 @@ export function affectedRules(files) {
 			continue;
 		}
 
-		if (file === "benchmark/cases/typed/no-ignored-return.ts") {
-			rules.add("no-ignored-return");
+		const typed = /^benchmark\/cases\/typed\/(no-ignored-return|no-conditional-empty-object-spread)\.ts$/.exec(
+			file,
+		)?.[1];
+		if (typed !== undefined) {
+			rules.add(typed);
 			continue;
 		}
 

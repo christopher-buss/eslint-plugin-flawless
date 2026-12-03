@@ -161,10 +161,15 @@ export function createEslintRule<
  * not be read in the `createOnce` body — only inside `before` or a visitor. In
  * oxlint's runtime they throw at setup time.
  *
+ * A rule may also supply its own ESLint `create`, for example a type-aware
+ * check that oxlint cannot run. ESLint then uses it in place of `createOnce`.
+ *
  * @template Options - The rule's options tuple.
  * @template MessageIds - The rule's message identifiers.
  * @template SourceCode - The source code type exposed on `context.sourceCode`.
- * @param rule - The rule definition (meta, name, defaultOptions, createOnce).
+ *
+ * @param rule - The rule definition (meta, name, defaultOptions, createOnce,
+ *   and an optional ESLint `create`).
  * @returns A rule module usable by both ESLint and oxlint.
  */
 export function createFlawlessRule<
@@ -172,9 +177,13 @@ export function createFlawlessRule<
 	MessageIds extends string,
 	SourceCode = Readonly<TSESLint.SourceCode>,
 >({
+	create: eslintCreate,
 	createOnce,
 	...meta
 }: Omit<BaseRule<Options, MessageIds>, "create"> & {
+	create?: (
+		context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
+	) => TSESLint.RuleListener;
 	createOnce: (
 		context: RuleContextWithSourceCode<MessageIds, Options, SourceCode>,
 	) => FlawlessRuleListener;
@@ -204,7 +213,7 @@ export function createFlawlessRule<
 		return visitors;
 	}
 
-	const module = createRule({ ...meta, create });
+	const module = createRule({ ...meta, create: eslintCreate ?? create });
 
 	return Object.assign(module, { createOnce });
 }
