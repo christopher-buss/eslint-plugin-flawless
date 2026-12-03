@@ -18,6 +18,8 @@ const DECLARATIONS = unindent`
 	interface Other { retries?: number; timeout?: number | undefined }
 	declare const timeout: number | undefined;
 	declare const enabled: boolean;
+	declare const first: boolean;
+	declare const second: boolean;
 	declare const base: { retries: number };
 	declare const defaults: Opt;
 	declare function takeOpt(o: Opt): void;
@@ -46,6 +48,8 @@ const SPREAD = "...(timeout === undefined ? {} : { timeout })";
 const SUGGESTED = "timeout: timeout === undefined ? undefined : timeout";
 
 interface SuggestionCase {
+	/** The key in the messages. Defaults to `timeout`. */
+	key?: string;
 	code: string;
 	output: string;
 }
@@ -85,12 +89,25 @@ const suggestionCases: Array<SuggestionCase> = [
 		output: "const o: Req = { ...base, timeout: timeout !== undefined ? timeout : undefined };",
 	},
 	{
+		key: '"timeout"',
 		code: 'const o: OptU = { ...(enabled ? { "timeout": 1 } : null) };',
 		output: 'const o: OptU = { "timeout": enabled ? 1 : undefined };',
 	},
 	{
 		code: "const o: OptU = { ...(enabled ? { timeout: 1 } : undefined) };",
 		output: "const o: OptU = { timeout: enabled ? 1 : undefined };",
+	},
+	{
+		code: `const o: OptU | undefined = { ${SPREAD} };`,
+		output: `const o: OptU | undefined = { ${SUGGESTED} };`,
+	},
+	{
+		code: "const o: OptU = { ...(enabled ? { timeout: (takeOpt(defaults), 1) } : {}) };",
+		output: "const o: OptU = { timeout: enabled ? (takeOpt(defaults), 1) : undefined };",
+	},
+	{
+		code: "const o: OptU = { ...((enabled ? timeout : 0) ? { timeout: 1 } : {}) };",
+		output: "const o: OptU = { timeout: (enabled ? timeout : 0) ? 1 : undefined };",
 	},
 ];
 
@@ -103,6 +120,11 @@ const noExactSuggestionCases: Array<SuggestionCase> = [
 	},
 	{ code: `takeOpt({ ${SPREAD} });`, output: `takeOpt({ ${SUGGESTED} });` },
 	{ code: `const o = { ${SPREAD} };`, output: `const o = { ${SUGGESTED} };` },
+	{
+		key: "enabled",
+		code: "const o = { ...((enabled ? { enabled } : {})) };",
+		output: "const o = { enabled: enabled ? enabled : undefined };",
+	},
 ];
 
 /**
@@ -112,7 +134,11 @@ const noExactSuggestionCases: Array<SuggestionCase> = [
  * @param testCase - The code, and the text the suggestion should produce.
  * @returns The invalid test case.
  */
-function toInvalid({ code, output }: SuggestionCase): Exclude<InvalidTestCase, string> {
+function toInvalid({
+	key = "timeout",
+	code,
+	output,
+}: SuggestionCase): Exclude<InvalidTestCase, string> {
 	const fullCode = addDeclarations(code);
 	return {
 		code: fullCode,
@@ -120,10 +146,12 @@ function toInvalid({ code, output }: SuggestionCase): Exclude<InvalidTestCase, s
 			expect(messages).toHaveLength(1);
 			const [message] = messages;
 			expect(message?.messageId).toBe("avoidWithProperty");
+			expect(message?.message).toContain(`\`${key}: cond ? value : undefined\``);
 			expect(message?.fix).toBeUndefined();
 			expect(message?.suggestions).toHaveLength(1);
 			const [entry] = message?.suggestions ?? [];
 			expect(entry?.messageId).toBe("useDirectProperty");
+			expect(entry?.desc).toContain(`\`${key}\``);
 			const range = entry?.fix.range ?? [0, 0];
 			const fixed =
 				fullCode.slice(0, range[0]) + (entry?.fix.text ?? "") + fullCode.slice(range[1]);
@@ -148,6 +176,9 @@ const valid: Array<ValidTestCase> = [
 	`function make(): Opt { return { ${SPREAD} }; }`,
 	"const o: Opt = { ...(enabled && { timeout: 1 }) };",
 	`const o: { [k: string]: number } = { ${SPREAD} };`,
+	`const o: Opt | undefined = { ${SPREAD} };`,
+	`const o: Opt | null = { ${SPREAD} };`,
+	`declare function takeMaybe(o?: Opt): void; takeMaybe({ ${SPREAD} });`,
 	`const o: Req = { timeout: 1, ${SPREAD} };`,
 	`const o: Req = { ${SPREAD}, timeout: 1 };`,
 	// No contextual type under exactOptionalPropertyTypes.
@@ -189,7 +220,26 @@ run({
 
 run({
 	name: `${RULE_NAME}/no-exact`,
-	invalid: noExactSuggestionCases.map(toInvalid).map(inNoExact),
+	invalid: [
+		...noExactSuggestionCases.map(toInvalid),
+		{
+			code: addDeclarations(unindent`
+				const o = {
+					...(first ? { first } : {}),
+					...(second ? {} : { second }),
+				};
+			`),
+			errors(messages): void {
+				expect(messages.map((message) => message.messageId)).toStrictEqual([
+					"avoidWithProperty",
+					"avoidWithProperty",
+				]);
+				expect(messages[0]?.message).toContain("`first: cond ? value : undefined`");
+				expect(messages[1]?.message).toContain("`second: cond ? value : undefined`");
+			},
+			output: null,
+		} satisfies Exclude<InvalidTestCase, string>,
+	].map(inNoExact),
 	parserOptions: {
 		ecmaVersion: "latest",
 		project: path.join(noExactDirectory, "tsconfig.json"),

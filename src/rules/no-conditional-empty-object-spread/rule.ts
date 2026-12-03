@@ -27,7 +27,7 @@ const messages = {
 		"Use the direct property `{{key}}`. The key is then present with the value `undefined`.",
 };
 
-interface Spread {
+interface ConditionalSpread {
 	/** The object literal that holds the spread. */
 	readonly object: TSESTree.ObjectExpression;
 	/** The condition. */
@@ -51,7 +51,7 @@ function isEmptyBranch(node: TSESTree.Expression): boolean {
 	);
 }
 
-function getSpread(node: TSESTree.SpreadElement): Spread | undefined {
+function getConditionalSpread(node: TSESTree.SpreadElement): ConditionalSpread | undefined {
 	const object = node.parent;
 	if (object.type !== AST_NODE_TYPES.ObjectExpression) {
 		return undefined;
@@ -86,7 +86,7 @@ function getSpread(node: TSESTree.SpreadElement): Spread | undefined {
 function createOnce(context: FlawlessRuleContext<MessageIds, Options>): FlawlessRuleListener {
 	return {
 		SpreadElement(node): void {
-			if (getSpread(node) !== undefined) {
+			if (getConditionalSpread(node) !== undefined) {
 				context.report({ messageId: AVOID, node });
 			}
 		},
@@ -167,12 +167,19 @@ function acceptsUndefined(
 	return type === undefinedType || (type.isUnion() && type.types.includes(undefinedType));
 }
 
+// Union members that have no properties but are not objects.
+const NOT_OBJECT = TypeFlags.Never | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void;
+
 function memberAcceptsKey(
 	checker: TypeChecker,
 	member: Type,
 	name: string,
 	exactOptionalPropertyTypes: boolean,
 ): boolean {
+	if ((member.flags & NOT_OBJECT) !== 0) {
+		return false;
+	}
+
 	const apparent = checker.getApparentType(member);
 	if (isAnyOrUnknown(apparent)) {
 		return true;
@@ -196,7 +203,7 @@ function memberAcceptsKey(
 	return checker.getPropertiesOfType(apparent).length === 0;
 }
 
-// A test of one of these types needs parentheses before `?`.
+// A test or value of one of these types needs parentheses in the suggestion.
 const LOW_PRECEDENCE: ReadonlySet<AST_NODE_TYPES> = new Set([
 	AST_NODE_TYPES.ArrowFunctionExpression,
 	AST_NODE_TYPES.AssignmentExpression,
@@ -208,6 +215,11 @@ const LOW_PRECEDENCE: ReadonlySet<AST_NODE_TYPES> = new Set([
 function wrapTest(sourceCode: Readonly<TSESLint.SourceCode>, test: TSESTree.Expression): string {
 	const text = sourceCode.getText(test);
 	return LOW_PRECEDENCE.has(test.type) ? `(${text})` : text;
+}
+
+function wrapValue(sourceCode: Readonly<TSESLint.SourceCode>, value: TSESTree.Node): string {
+	const text = sourceCode.getText(value);
+	return value.type === AST_NODE_TYPES.SequenceExpression ? `(${text})` : text;
 }
 
 function create(
@@ -232,25 +244,25 @@ function create(
 
 	return {
 		SpreadElement(node): void {
-			const spread = getSpread(node);
+			const spread = getConditionalSpread(node);
 			if (spread === undefined) {
 				return;
 			}
 
-			const single = getSingleProperty(spread.value);
-			if (single === undefined) {
+			const onlyProperty = getSingleProperty(spread.value);
+			if (onlyProperty === undefined) {
 				context.report({ messageId: AVOID, node });
 				return;
 			}
 
-			const { name, property } = single;
+			const { name, property } = onlyProperty;
 			if (hasKey(spread.object, name) || !isDirectPropertyValid(spread.object, name)) {
 				return;
 			}
 
 			const { sourceCode } = context;
 			const key = sourceCode.getText(property.key);
-			const value = sourceCode.getText(property.value);
+			const value = wrapValue(sourceCode, property.value);
 			const test = wrapTest(sourceCode, spread.test);
 			const branches = spread.whenTrue ? `${value} : undefined` : `undefined : ${value}`;
 
