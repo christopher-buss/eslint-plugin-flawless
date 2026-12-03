@@ -39,9 +39,11 @@ export const COARSE: Array<CoarseEntry> = [
 		ruleId: "naming-convention",
 		testPath: "./cases/all/naming-convention.tsx",
 	},
+	// Typed: the fixture lives in the typed project so the rule gets types.
 	{
+		expectedReports: 2,
 		ruleId: "no-conditional-empty-object-spread",
-		testPath: "./cases/all/no-conditional-empty-object-spread.tsx",
+		testPath: "./cases/typed/no-conditional-empty-object-spread.ts",
 	},
 	{
 		ruleId: "no-conditional-in-test",
