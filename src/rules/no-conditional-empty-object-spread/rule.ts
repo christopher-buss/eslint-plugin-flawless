@@ -32,8 +32,8 @@ interface ConditionalSpread {
 	readonly object: TSESTree.ObjectExpression;
 	/** The condition. */
 	readonly test: TSESTree.Expression;
-	/** The branch that is not empty, or `undefined` when both are empty. */
-	readonly value: TSESTree.Expression | undefined;
+	/** The branch that is not empty, or an empty branch when both are empty. */
+	readonly value: TSESTree.Expression;
 	/** True when the value is used when the condition is true. */
 	readonly whenTrue: boolean;
 }
@@ -68,12 +68,7 @@ function getConditionalSpread(node: TSESTree.SpreadElement): ConditionalSpread |
 
 	const { alternate, consequent, test } = argument;
 	if (isEmptyBranch(alternate)) {
-		return {
-			object,
-			test,
-			value: isEmptyBranch(consequent) ? undefined : consequent,
-			whenTrue: true,
-		};
+		return { object, test, value: consequent, whenTrue: true };
 	}
 
 	if (isEmptyBranch(consequent)) {
@@ -111,8 +106,8 @@ function getKeyName(node: TSESTree.Property["key"]): string | undefined {
  * @param node - The branch that is not empty.
  * @returns The property and its key name, or `undefined`.
  */
-function getSingleProperty(node: TSESTree.Expression | undefined): SingleProperty | undefined {
-	if (node?.type !== AST_NODE_TYPES.ObjectExpression || node.properties.length !== 1) {
+function getSingleProperty(node: TSESTree.Expression): SingleProperty | undefined {
+	if (node.type !== AST_NODE_TYPES.ObjectExpression || node.properties.length !== 1) {
 		return undefined;
 	}
 
@@ -126,15 +121,16 @@ function getSingleProperty(node: TSESTree.Expression | undefined): SinglePropert
 		return undefined;
 	}
 
+	// `{ __proto__: value }` sets the prototype, not an own property.
 	const name = getKeyName(property.key);
-	return name === undefined ? undefined : { name, property };
+	return name === undefined || name === "__proto__" ? undefined : { name, property };
 }
 
 function hasKey(object: TSESTree.ObjectExpression, name: string): boolean {
 	return object.properties.some((property) => {
 		return (
 			property.type === AST_NODE_TYPES.Property &&
-			!property.computed &&
+			(!property.computed || property.key.type === AST_NODE_TYPES.Literal) &&
 			getKeyName(property.key) === name
 		);
 	});
@@ -222,6 +218,42 @@ function wrapValue(sourceCode: Readonly<TSESLint.SourceCode>, value: TSESTree.No
 	return value.type === AST_NODE_TYPES.SequenceExpression ? `(${text})` : text;
 }
 
+function isUndefinedIdentifier(node: TSESTree.Node): boolean {
+	return node.type === AST_NODE_TYPES.Identifier && node.name === "undefined";
+}
+
+/**
+ * Checks for `value !== undefined ? { key: value } : {}` or
+ * `value === undefined ? {} : { key: value }`, where the suggestion can be
+ * the plain property.
+ *
+ * @param test - The condition.
+ * @param value - The property value.
+ * @param whenTrue - True when the value is used when the condition is true.
+ * @returns Whether the test only checks the value against `undefined`.
+ */
+function isUndefinedCheckOf(
+	test: TSESTree.Expression,
+	value: TSESTree.Node,
+	whenTrue: boolean,
+): boolean {
+	if (
+		test.type !== AST_NODE_TYPES.BinaryExpression ||
+		test.operator !== (whenTrue ? "!==" : "===") ||
+		value.type !== AST_NODE_TYPES.Identifier
+	) {
+		return false;
+	}
+
+	const checked = isUndefinedIdentifier(test.right) ? test.left : test.right;
+	const other = checked === test.left ? test.right : test.left;
+	return (
+		isUndefinedIdentifier(other) &&
+		checked.type === AST_NODE_TYPES.Identifier &&
+		checked.name === value.name
+	);
+}
+
 function create(
 	context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
 ): TSESLint.RuleListener {
@@ -236,10 +268,22 @@ function create(
 			return !exactOptionalPropertyTypes;
 		}
 
-		const members = contextual.isUnion() ? contextual.types : [contextual];
-		return members.some((member) => {
+		if (!contextual.isUnion()) {
+			return memberAcceptsKey(checker, contextual, name, exactOptionalPropertyTypes);
+		}
+
+		const objects = contextual.types.filter((member) => (member.flags & NOT_OBJECT) === 0);
+		const accepting = objects.filter((member) => {
 			return memberAcceptsKey(checker, member, name, exactOptionalPropertyTypes);
 		});
+		if (accepting.length === 0 || accepting.length === objects.length) {
+			return accepting.length > 0;
+		}
+
+		// Some members reject the key: keep only those the rest of the literal
+		// can match, such as a discriminated union member with the same `kind`.
+		const literal = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(object));
+		return accepting.some((member) => checker.isTypeAssignableTo(literal, member));
 	}
 
 	return {
@@ -273,7 +317,16 @@ function create(
 				suggest: [
 					{
 						data: { key },
-						fix: (fixer) => fixer.replaceText(node, `${key}: ${test} ? ${branches}`),
+						fix: (fixer) => {
+							if (!isUndefinedCheckOf(spread.test, property.value, spread.whenTrue)) {
+								return fixer.replaceText(node, `${key}: ${test} ? ${branches}`);
+							}
+
+							return fixer.replaceText(
+								node,
+								property.shorthand ? key : `${key}: ${value}`,
+							);
+						},
 						messageId: USE_DIRECT_PROPERTY,
 					},
 				],

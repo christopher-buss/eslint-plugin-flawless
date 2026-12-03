@@ -21,6 +21,7 @@ const DECLARATIONS = unindent`
 	declare const first: boolean;
 	declare const second: boolean;
 	declare const base: { retries: number };
+	type U = { kind: "a"; timeout?: number | undefined } | { kind: "b"; timeout?: number };
 	declare const defaults: Opt;
 	declare function takeOpt(o: Opt): void;
 	declare function takeOptU(o: OptU): void;
@@ -45,7 +46,7 @@ function inNoExact<T extends { code: string }>(testCase: T): T {
 }
 
 const SPREAD = "...(timeout === undefined ? {} : { timeout })";
-const SUGGESTED = "timeout: timeout === undefined ? undefined : timeout";
+const SUGGESTED = "timeout";
 
 interface SuggestionCase {
 	/** The key in the messages. Defaults to `timeout`. */
@@ -86,7 +87,7 @@ const suggestionCases: Array<SuggestionCase> = [
 	},
 	{
 		code: "const o: Req = { ...base, ...(timeout !== undefined ? { timeout } : {}) };",
-		output: "const o: Req = { ...base, timeout: timeout !== undefined ? timeout : undefined };",
+		output: "const o: Req = { ...base, timeout };",
 	},
 	{
 		key: '"timeout"',
@@ -108,6 +109,38 @@ const suggestionCases: Array<SuggestionCase> = [
 	{
 		code: "const o: OptU = { ...((enabled ? timeout : 0) ? { timeout: 1 } : {}) };",
 		output: "const o: OptU = { timeout: (enabled ? timeout : 0) ? 1 : undefined };",
+	},
+	{
+		code: `const o: U = { kind: "a", ${SPREAD} };`,
+		output: `const o: U = { kind: "a", ${SUGGESTED} };`,
+	},
+	{
+		code: "const o: OptU = { ...(timeout !== undefined && { timeout }) };",
+		output: "const o: OptU = { timeout };",
+	},
+	{
+		code: "const o: OptU = { ...(undefined !== timeout ? { timeout: timeout } : {}) };",
+		output: "const o: OptU = { timeout: timeout };",
+	},
+	{
+		code: "const o: OptU = { ...(timeout == null ? {} : { timeout }) };",
+		output: "const o: OptU = { timeout: timeout == null ? undefined : timeout };",
+	},
+	{
+		code: "const o: OptU = { ...(timeout === undefined ? { timeout } : {}) };",
+		output: "const o: OptU = { timeout: timeout === undefined ? timeout : undefined };",
+	},
+	{
+		code: "const o: Other = { retries: 1, ...(enabled ? { timeout } : {}) };",
+		output: "const o: Other = { retries: 1, timeout: enabled ? timeout : undefined };",
+	},
+	{
+		code: "let x = false; const o: OptU = { ...((x = enabled) ? { timeout } : {}) };",
+		output: "let x = false; const o: OptU = { timeout: (x = enabled) ? timeout : undefined };",
+	},
+	{
+		code: "const o: OptU = { ...((takeOpt(defaults), first) ? { timeout } : {}) };",
+		output: "const o: OptU = { timeout: (takeOpt(defaults), first) ? timeout : undefined };",
 	},
 ];
 
@@ -181,6 +214,15 @@ const valid: Array<ValidTestCase> = [
 	`declare function takeMaybe(o?: Opt): void; takeMaybe({ ${SPREAD} });`,
 	`const o: Req = { timeout: 1, ${SPREAD} };`,
 	`const o: Req = { ${SPREAD}, timeout: 1 };`,
+	`const o: U = { kind: "b", ${SPREAD} };`,
+	`type V = { a: 1; timeout?: number | undefined } | { b: 1; timeout?: number }; declare const k: { b: 1 }; const o: V = { ...k, ${SPREAD} };`,
+	'const o: OptU = { ["timeout"]: 1, ...(enabled ? { timeout } : {}) };',
+	// `||`, `??`, and a non-empty identifier or literal branch.
+	"const o: OptU = { ...(enabled || { timeout }) };",
+	"declare const t: OptU | undefined; const o: OptU = { ...(t ?? { timeout }) };",
+	"const o: OptU = { ...(enabled ? { timeout: 1 } : defaults) };",
+	"const o: OptU = { ...(enabled ? { timeout: 1 } : 0) };",
+	"declare const list: Array<number>; const values = [...(enabled && list)];",
 	// No contextual type under exactOptionalPropertyTypes.
 	`const o = { ${SPREAD} };`,
 	// Known gap: a generic call gives the inferred type, not the constraint.
@@ -208,6 +250,11 @@ const invalid: Array<InvalidTestCase> = [
 		"const o: OptU = { ...(enabled ? defaults : {}) };",
 		"const o: OptU = { ...(enabled ? {} : {}) };",
 		"const o = { ...(enabled && defaults) };",
+		// A method, a getter, a numeric key, or `__proto__`.
+		"const o: OptU = { ...(enabled ? { timeout() { return 1; } } : {}) };",
+		"const o: OptU = { ...(enabled ? { get timeout() { return 1; } } : {}) };",
+		"const o: Record<number, unknown> = { ...(enabled ? { 1: timeout } : {}) };",
+		"const o: Record<string, unknown> = { ...(enabled ? { __proto__: null } : {}) };",
 	].map(noSuggestion),
 ];
 
@@ -245,6 +292,32 @@ run({
 		project: path.join(noExactDirectory, "tsconfig.json"),
 		sourceType: "module",
 		tsconfigRootDir: noExactDirectory,
+	},
+	rule: noConditionalEmptyObjectSpread,
+	valid: [],
+});
+
+const noStrictDirectory = path.resolve(
+	__dirname,
+	"../../../fixtures/no-conditional-empty-object-spread/no-strict",
+);
+
+// With strictNullChecks off, a required `number` property accepts `undefined`.
+run({
+	name: `${RULE_NAME}/no-strict`,
+	invalid: [
+		{
+			filename: path.join(noStrictDirectory, "case.ts"),
+			code: addDeclarations("const o: ReqN = { ...(enabled ? { timeout: 1 } : {}) };"),
+			output: null,
+			errors: [{ messageId: "avoidWithProperty" }],
+		},
+	],
+	parserOptions: {
+		ecmaVersion: "latest",
+		project: path.join(noStrictDirectory, "tsconfig.json"),
+		sourceType: "module",
+		tsconfigRootDir: noStrictDirectory,
 	},
 	rule: noConditionalEmptyObjectSpread,
 	valid: [],
