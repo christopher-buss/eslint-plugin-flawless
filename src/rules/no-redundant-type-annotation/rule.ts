@@ -2800,9 +2800,11 @@ function create(
 		}
 
 		// From TypeScript 5.5 a single `boolean` return that narrows a
-		// parameter infers a type predicate.
+		// parameter infers a type predicate. A predicate annotation is checked
+		// by the verifier, which sees what TypeScript infers.
 		if (
 			values.length === 1 &&
+			node.returnType?.typeAnnotation.type !== AST_NODE_TYPES.TSTypePredicate &&
 			node.params.length > 0 &&
 			(expectedType.flags & TypeFlags.Boolean) !== 0
 		) {
@@ -2860,8 +2862,16 @@ function create(
 			return;
 		}
 
-		// A type predicate or `asserts` is a claim the body cannot state.
-		if (returnType.typeAnnotation.type === AST_NODE_TYPES.TSTypePredicate) {
+		// An `asserts` or `this` predicate is a claim the body cannot state.
+		// A parameter predicate can be inferred, so it goes to the verifier.
+		const predicate =
+			returnType.typeAnnotation.type === AST_NODE_TYPES.TSTypePredicate
+				? returnType.typeAnnotation
+				: undefined;
+		if (
+			predicate !== undefined &&
+			(predicate.asserts || predicate.parameterName.type === AST_NODE_TYPES.TSThisType)
+		) {
 			return;
 		}
 
@@ -2892,7 +2902,13 @@ function create(
 			return;
 		}
 
-		collect({ annotation: returnType, messageId: RETURN_MESSAGE_ID, type: annotationType });
+		// Only the verifier can prove that TypeScript infers the same predicate.
+		collect({
+			annotation: returnType,
+			messageId: RETURN_MESSAGE_ID,
+			requiresProof: predicate !== undefined,
+			type: annotationType,
+		});
 	}
 
 	/**

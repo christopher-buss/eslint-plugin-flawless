@@ -3089,6 +3089,73 @@ const checkAll = [{ checkReturnTypes: true }];
 const checkExpressions = [{ allowExpressions: true }];
 
 const returnInvalid: Array<InvalidTestCase> = [
+	// TypeScript 5.5 infers these type predicates, so the verifier proves
+	// the annotation redundant.
+	{
+		code: "function isString(value: unknown): value is string { return typeof value === 'string'; }",
+		errors: [{ messageId: returnMessageId }],
+		options: checkAll,
+		output: "function isString(value: unknown) { return typeof value === 'string'; }",
+	},
+	{
+		code: 'const isString = (value: unknown): value is string => typeof value === "string";',
+		errors: [{ messageId: returnMessageId }],
+		options: checkAll,
+		output: 'const isString = (value: unknown) => typeof value === "string";',
+	},
+	{
+		code: unindent`
+			function isNumber(value: string | number): value is number {
+				return typeof value === "number";
+			}
+		`,
+		errors: [{ messageId: returnMessageId }],
+		options: checkAll,
+		output: unindent`
+			function isNumber(value: string | number) {
+				return typeof value === "number";
+			}
+		`,
+	},
+	...[checkAll, checkExpressions].flatMap((options) => [
+		{
+			code: unindent`
+				declare const values: unknown[];
+				const strings = values.every((item): item is string => typeof item === "string") ? values : [];
+			`,
+			errors: [{ messageId: returnMessageId }],
+			options,
+			output: unindent`
+				declare const values: unknown[];
+				const strings = values.every((item) => typeof item === "string") ? values : [];
+			`,
+		},
+		{
+			code: unindent`
+				declare const maybe: (string | undefined)[];
+				const defined = maybe.filter((item): item is string => item !== undefined);
+			`,
+			errors: [{ messageId: returnMessageId }],
+			options,
+			output: unindent`
+				declare const maybe: (string | undefined)[];
+				const defined = maybe.filter((item) => item !== undefined);
+			`,
+		},
+	]),
+	// Past the work limit, a type predicate is not verified, so it is not
+	// reported. The next fix pass verifies it.
+	{
+		code: Array.from({ length: 11 }, (_, index) => {
+			return `const is${index} = (value: unknown): value is string => typeof value === "string";`;
+		}).join("\n"),
+		errors: Array.from({ length: 10 }, () => ({ messageId: returnMessageId })),
+		options: checkAll,
+		output: Array.from(
+			{ length: 11 },
+			(_, index) => `const is${index} = (value: unknown) => typeof value === "string";`,
+		).join("\n"),
+	},
 	// The outer return type fixes the type of `mapTree`, so no cycle runs
 	// through the inner one.
 	{
@@ -3354,6 +3421,45 @@ const returnInvalid: Array<InvalidTestCase> = [
 ];
 
 const returnValid: Array<ValidTestCase> = [
+	// TypeScript does not infer these type predicates.
+	...[
+		unindent`
+			declare function isPlainObject(v: unknown): v is Record<string, unknown>;
+			function isRecord(value: unknown, id: string): value is Record<string, unknown> {
+				if (!isPlainObject(value)) return false;
+				if (value.id !== id) return false;
+				return true;
+			}
+		`,
+		// The extra check does not narrow.
+		'const isNonEmpty = (value: unknown): value is string => typeof value === "string" && value !== "";',
+		// The predicate is wider than the narrowing.
+		'const isText = (value: unknown): value is string | number => typeof value === "string";',
+		unindent`
+			function isDefined<T>(value: T | undefined): value is T {
+				return value !== undefined;
+			}
+		`,
+		// The second branch does not narrow.
+		unindent`
+			class M extends Error {}
+			function isM(e: unknown): e is M {
+				return e instanceof M || (typeof e === "object" && e !== null && "name" in e && e.name === M.name);
+			}
+		`,
+		unindent`
+			class Shape {
+				isCircle(): this is Circle {
+					return this instanceof Circle;
+				}
+			}
+			class Circle extends Shape {
+				radius = 1;
+			}
+		`,
+		// The declaration emit reads the annotation.
+		"export function isString(value: unknown): value is string { return typeof value === 'string'; }",
+	].map((code) => ({ code, options: checkAll })),
 	// An imported alias to a primitive is erased, so the name must stay.
 	{
 		code: unindent`
@@ -3393,7 +3499,6 @@ const returnValid: Array<ValidTestCase> = [
 				yield 1;
 			}
 		`,
-		"function isString(value: unknown): value is string { return typeof value === 'string'; }",
 		unindent`
 			function assertString(value: unknown): asserts value is string {
 				if (typeof value !== "string") {
