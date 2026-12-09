@@ -440,19 +440,26 @@ has no measurable cost.
 
 A return type is left alone when it is doing work:
 
-| The return type                        | Example                                      |
-| :------------------------------------- | :------------------------------------------- |
-| widens a returned literal              | `const lit = (): "a" => "a"`                 |
-| types a returned literal or `new`      | `const empty = (): Set<string> => new Set()` |
-| breaks a recursion (TS7023)            | `const visit = (n: number): boolean => ...`  |
-| is `undefined` on a body with no value | `const none = (): undefined => {}`           |
-| is a type predicate or `asserts`       | `function isString(v: unknown): v is string` |
-| is `any` or `never`                    | `function fail(): never { throw error; }`    |
-| names an alias TypeScript erases       | `function getId(): UserId { return text; }`  |
+| The return type                        | Example                                                          |
+| :------------------------------------- | :--------------------------------------------------------------- |
+| widens a returned literal              | `const lit = (): "a" => "a"`                                     |
+| types a returned literal or `new`      | `const empty = (): Set<string> => new Set()`                     |
+| breaks a recursion (TS7023)            | `const visit = (n: number): boolean => ...`                      |
+| is `undefined` on a body with no value | `const none = (): undefined => {}`                               |
+| is an `asserts` predicate              | `function check(v: unknown): asserts v is string`                |
+| is a `this is` predicate               | `isCircle(): this is Circle`                                     |
+| is a predicate the body does not infer | `(v: unknown): v is string => typeof v === "string" && v !== ""` |
+| is `any` or `never`                    | `function fail(): never { throw error; }`                        |
+| names an alias TypeScript erases       | `function getId(): UserId { return text; }`                      |
 
 A recursion can also go through a function that holds this one, such as the
 outer function of a curried function. An annotated return type or variable
 between them stops it.
+
+From TypeScript 5.5 a function that returns one narrowing check infers a type
+predicate, so `(v: unknown): v is string => typeof v === "string"` is reported.
+A predicate is reported only when the rule proves that TypeScript infers the
+same one.
 
 Overloads, generators, getters and setters, and a body whose end may be reached
 after a returned value are also left alone. A body that returns no value infers
@@ -598,32 +605,32 @@ Verification creates at most twelve speculative programs per lint of a file,
 plus one for each candidate that needs proof and whose removal is checked alone,
 plus one shared check alone in which all candidates have a problem. A candidate
 needs proof when it is a variable whose callback argument needs the verifier, or
-a parameter of a callback that an overloaded callee types (see above). Coupled
-candidates that do not affect one another share a check alone. A candidate with
-a problem in that check gets a check of its own. There is at most one check
-alone per candidate, one more shared check, and at most ten combined checks, so
-never more than twenty-one. At most ten candidate annotations are verified in
-that pass. Candidates that need proof are selected first. Each one is reported
-only when its removal alone is safe. A coupled one gets that check before the
-combined check. An uncoupled one gets it when a combined check finds a problem
-with it, because the coupling does not follow all data flow. So candidates of
-other kinds do not change whether it is reported, unless the compiler fails
-during a check, which leaves every annotation alone. It carries a fix only when
-the combined fix is verified too. A report without a fix then means that this
-removal alone is safe. The removal of a coupled annotation can make it unsafe,
-and the next lint then withdraws the report. Candidates past the limit of ten
-are still reported but carry no fix, except a candidate that needs proof or that
-is inside a loop, which is not reported; `eslint --fix` repeats its fix passes,
-and each pass verifies further candidates after earlier fixes have been applied.
-If the compiler fails during verification, the annotations are left alone and
-not reported. Files with no candidates create no speculative program.
-Speculative programs reuse the parser program's resolved project references,
-module resolution cache, and file system lookups. They resolve imports into a
-referenced project as the parser program did: to its source files under a
-language service such as `parserOptions.projectService`, else to its build
-output. If a speculative program loads files that the parser program does not,
-or drops a file that can change other types, the rule does not verify the
-removals it checks.
+a parameter of a callback that an overloaded callee types (see above), or a
+return type that is a type predicate. Coupled candidates that do not affect one
+another share a check alone. A candidate with a problem in that check gets a
+check of its own. There is at most one check alone per candidate, one more
+shared check, and at most ten combined checks, so never more than twenty-one. At
+most ten candidate annotations are verified in that pass. Candidates that need
+proof are selected first. Each one is reported only when its removal alone is
+safe. A coupled one gets that check before the combined check. An uncoupled one
+gets it when a combined check finds a problem with it, because the coupling does
+not follow all data flow. So candidates of other kinds do not change whether it
+is reported, unless the compiler fails during a check, which leaves every
+annotation alone. It carries a fix only when the combined fix is verified too. A
+report without a fix then means that this removal alone is safe. The removal of
+a coupled annotation can make it unsafe, and the next lint then withdraws the
+report. Candidates past the limit of ten are still reported but carry no fix,
+except a candidate that needs proof or that is inside a loop, which is not
+reported; `eslint --fix` repeats its fix passes, and each pass verifies further
+candidates after earlier fixes have been applied. If the compiler fails during
+verification, the annotations are left alone and not reported. Files with no
+candidates create no speculative program. Speculative programs reuse the parser
+program's resolved project references, module resolution cache, and file system
+lookups. They resolve imports into a referenced project as the parser program
+did: to its source files under a language service such as
+`parserOptions.projectService`, else to its build output. If a speculative
+program loads files that the parser program does not, or drops a file that can
+change other types, the rule does not verify the removals it checks.
 
 Verification needs the parser and this plugin to load the same copy of
 `typescript`. TypeScript numbers nodes and symbols with module-level counters,

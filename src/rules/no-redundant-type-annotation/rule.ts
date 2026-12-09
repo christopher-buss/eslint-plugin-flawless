@@ -101,6 +101,11 @@ interface Removal {
 	readonly requiresProof?: boolean;
 	/** The annotated type to show in the report. */
 	readonly type: Type;
+	/**
+	 * The text to show in place of the type, when the type misnames the
+	 * annotation.
+	 */
+	readonly typeName?: string;
 }
 
 /** A signature's trailing rest parameter whose type is a tuple. */
@@ -1159,9 +1164,9 @@ function create(
 	 * @param removal - The removal to report.
 	 * @param fixable - Whether the removal was verified and may be autofixed.
 	 */
-	function report({ annotation, messageId, type }: Removal, fixable: boolean): void {
+	function report({ annotation, messageId, type, typeName }: Removal, fixable: boolean): void {
 		context.report({
-			data: { typeName: display(type) },
+			data: { typeName: typeName ?? display(type) },
 			fix: fixable ? (fixer) => removeAnnotation(fixer, annotation) : null,
 			messageId,
 			node: annotation,
@@ -2800,9 +2805,11 @@ function create(
 		}
 
 		// From TypeScript 5.5 a single `boolean` return that narrows a
-		// parameter infers a type predicate.
+		// parameter infers a type predicate. A predicate annotation is checked
+		// by the verifier, which sees what TypeScript infers.
 		if (
 			values.length === 1 &&
+			node.returnType?.typeAnnotation.type !== AST_NODE_TYPES.TSTypePredicate &&
 			node.params.length > 0 &&
 			(expectedType.flags & TypeFlags.Boolean) !== 0
 		) {
@@ -2860,8 +2867,17 @@ function create(
 			return;
 		}
 
-		// A type predicate or `asserts` is a claim the body cannot state.
-		if (returnType.typeAnnotation.type === AST_NODE_TYPES.TSTypePredicate) {
+		// TypeScript never infers an `asserts` or `this` predicate, so the
+		// verifier would reject the removal; skip it early to save the work.
+		// A parameter predicate can be inferred, so it goes to the verifier.
+		const predicate =
+			returnType.typeAnnotation.type === AST_NODE_TYPES.TSTypePredicate
+				? returnType.typeAnnotation
+				: undefined;
+		if (
+			predicate !== undefined &&
+			(predicate.asserts || predicate.parameterName.type === AST_NODE_TYPES.TSThisType)
+		) {
 			return;
 		}
 
@@ -2882,6 +2898,14 @@ function create(
 			return;
 		}
 
+		const predicateType = predicate?.typeAnnotation.typeAnnotation;
+		if (
+			predicateType !== undefined &&
+			namesAnErasedAlias(predicateType, services.getTypeFromTypeNode(predicateType))
+		) {
+			return;
+		}
+
 		const expectedType = async ? getPromisedType(annotationType) : annotationType;
 		if (expectedType === undefined || !predictsReturnType(node, expectedType)) {
 			return;
@@ -2892,7 +2916,14 @@ function create(
 			return;
 		}
 
-		collect({ annotation: returnType, messageId: RETURN_MESSAGE_ID, type: annotationType });
+		// Only the verifier can prove that TypeScript infers the same predicate.
+		collect({
+			annotation: returnType,
+			messageId: RETURN_MESSAGE_ID,
+			requiresProof: predicate !== undefined,
+			type: annotationType,
+			...(predicate !== undefined ? { typeName: context.sourceCode.getText(predicate) } : {}),
+		});
 	}
 
 	/**

@@ -21,8 +21,8 @@ export const TYPE_ANNOTATION_CASES = [
 		testPath: "./cases/typed/annotation-parameters.ts",
 	},
 	{
-		expectedIssues: 16,
-		name: "16 return type removals",
+		expectedIssues: 17,
+		name: "17 return type removals",
 		options: [{ checkReturnTypes: true }],
 		testPath: "./cases/typed/annotation-returns.ts",
 	},

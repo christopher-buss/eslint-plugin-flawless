@@ -72,3 +72,7 @@ import { read } from "./helpers.js";
 	void get;
 	void getAgain;
 }
+
+// TypeScript infers this type predicate.
+const isString = (value: unknown): value is string => typeof value === "string";
+void isString;
