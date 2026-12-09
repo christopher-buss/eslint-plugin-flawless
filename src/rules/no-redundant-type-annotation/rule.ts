@@ -101,6 +101,11 @@ interface Removal {
 	readonly requiresProof?: boolean;
 	/** The annotated type to show in the report. */
 	readonly type: Type;
+	/**
+	 * The text to show in place of the type, when the type misnames the
+	 * annotation.
+	 */
+	readonly typeName?: string;
 }
 
 /** A signature's trailing rest parameter whose type is a tuple. */
@@ -1159,9 +1164,9 @@ function create(
 	 * @param removal - The removal to report.
 	 * @param fixable - Whether the removal was verified and may be autofixed.
 	 */
-	function report({ annotation, messageId, type }: Removal, fixable: boolean): void {
+	function report({ annotation, messageId, type, typeName }: Removal, fixable: boolean): void {
 		context.report({
-			data: { typeName: display(type) },
+			data: { typeName: typeName ?? display(type) },
 			fix: fixable ? (fixer) => removeAnnotation(fixer, annotation) : null,
 			messageId,
 			node: annotation,
@@ -2862,7 +2867,8 @@ function create(
 			return;
 		}
 
-		// An `asserts` or `this` predicate is a claim the body cannot state.
+		// TypeScript never infers an `asserts` or `this` predicate, so the
+		// verifier would reject the removal; skip it early to save the work.
 		// A parameter predicate can be inferred, so it goes to the verifier.
 		const predicate =
 			returnType.typeAnnotation.type === AST_NODE_TYPES.TSTypePredicate
@@ -2892,6 +2898,14 @@ function create(
 			return;
 		}
 
+		const predicateType = predicate?.typeAnnotation.typeAnnotation;
+		if (
+			predicateType !== undefined &&
+			namesAnErasedAlias(predicateType, services.getTypeFromTypeNode(predicateType))
+		) {
+			return;
+		}
+
 		const expectedType = async ? getPromisedType(annotationType) : annotationType;
 		if (expectedType === undefined || !predictsReturnType(node, expectedType)) {
 			return;
@@ -2908,6 +2922,7 @@ function create(
 			messageId: RETURN_MESSAGE_ID,
 			requiresProof: predicate !== undefined,
 			type: annotationType,
+			...(predicate !== undefined ? { typeName: context.sourceCode.getText(predicate) } : {}),
 		});
 	}
 

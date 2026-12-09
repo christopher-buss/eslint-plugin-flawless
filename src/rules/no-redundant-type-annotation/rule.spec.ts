@@ -3093,7 +3093,7 @@ const returnInvalid: Array<InvalidTestCase> = [
 	// the annotation redundant.
 	{
 		code: "function isString(value: unknown): value is string { return typeof value === 'string'; }",
-		errors: [{ messageId: returnMessageId }],
+		errors: [{ data: { typeName: "value is string" }, messageId: returnMessageId }],
 		options: checkAll,
 		output: "function isString(value: unknown) { return typeof value === 'string'; }",
 	},
@@ -3423,6 +3423,15 @@ const returnInvalid: Array<InvalidTestCase> = [
 const returnValid: Array<ValidTestCase> = [
 	// TypeScript does not infer these type predicates.
 	...[
+		// The predicate names an erased alias.
+		unindent`
+			type UserId = string;
+			const isId = (v: unknown): v is UserId => typeof v === "string";
+		`,
+		unindent`
+			import type { UserId } from "./no-redundant-type-annotation/aliases";
+			const isId = (v: unknown): v is UserId => typeof v === "string";
+		`,
 		unindent`
 			declare function isPlainObject(v: unknown): v is Record<string, unknown>;
 			function isRecord(value: unknown, id: string): value is Record<string, unknown> {
