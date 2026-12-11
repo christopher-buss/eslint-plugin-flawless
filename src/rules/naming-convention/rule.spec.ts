@@ -26,6 +26,33 @@ const dictatedNameOptions: Options = [
 const valid: Array<ValidTestCase> = [
 	{
 		code: `
+        import { Readable } from "node:stream";
+        class Stream extends Readable { override _read() {} }
+      `,
+		options: [
+			{ format: ["camelCase"], selector: "method" },
+			{ format: null, modifiers: ["override"], selector: "classMethod" },
+		],
+	},
+	{
+		code: `
+        import { Readable } from "node:stream";
+        class Stream extends Readable { override _read() {} }
+      `,
+		options: [
+			{ format: null, modifiers: ["override"], selector: "classMethod" },
+			{ format: ["camelCase"], selector: "memberLike" },
+		],
+	},
+	{
+		code: "class Example { snake_case = 0; }",
+		options: [
+			{ format: ["camelCase"], selector: "property" },
+			{ format: ["snake_case"], selector: "classProperty" },
+		],
+	},
+	{
+		code: `
         const child_process = require('child_process');
       `,
 		options: [

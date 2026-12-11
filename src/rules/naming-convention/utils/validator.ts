@@ -24,7 +24,7 @@ import {
 } from "./enums.ts";
 import { AllowedWordsFormats, applyAllowedWords, FormatCheckersMap } from "./format.ts";
 import {
-	isMetaSelector,
+	isMetaSelectorValue,
 	isMethodOrPropertySelector,
 	selectorTypeToMessageString,
 } from "./shared.ts";
@@ -86,8 +86,8 @@ export function sortConfigs(
 					return b.modifierWeight - a.modifierWeight;
 				}
 
-				const aIsMeta = isMetaSelector(a.selector);
-				const bIsMeta = isMetaSelector(b.selector);
+				const aIsMeta = isMetaSelectorValue(a.selector);
+				const bIsMeta = isMetaSelectorValue(b.selector);
 
 				// non-meta selectors should go ahead of meta selectors
 				if (aIsMeta && !bIsMeta) {
