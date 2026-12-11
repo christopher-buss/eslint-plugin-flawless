@@ -7,10 +7,16 @@ import type {
 } from "./enums.ts";
 import { MetaSelector } from "./enums.ts";
 
+const META_SELECTOR_VALUES = new Set<MetaSelectorType | SelectorType>(Object.values(MetaSelector));
+
 export function isMetaSelector(
-	selector: IndividualAndMetaSelectorsString | MetaSelectorType | SelectorType,
+	selector: IndividualAndMetaSelectorsString,
 ): selector is MetaSelectorString {
 	return selector in MetaSelector;
+}
+
+export function isMetaSelectorValue(selector: MetaSelectorType | SelectorType): boolean {
+	return META_SELECTOR_VALUES.has(selector);
 }
 
 export function isMethodOrPropertySelector(

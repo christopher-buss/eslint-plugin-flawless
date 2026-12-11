@@ -298,6 +298,11 @@ This rule is a fork of
 and accepts the same selector-based options. The extensions unique to this fork
 are documented below.
 
+When an individual selector and a group selector both match a name, the
+individual selector takes priority. For example, a `classMethod` entry with
+`modifiers: ["override"]` and `format: null` exempts method overrides from a
+`method` entry's format.
+
 ### `allowedWords`
 
 `strictCamelCase` and `StrictPascalCase` reject two capitals in a row, which
