@@ -30,6 +30,11 @@ export const COARSE: Array<CoarseEntry> = [
 		testPath: "./cases/all/max-comment-length.tsx",
 	},
 	{
+		options: [{ max: 1 }],
+		ruleId: "max-files-per-directory",
+		testPath: "./cases/max-files-per-directory/a.tsx",
+	},
+	{
 		options: [{ max: 5 }],
 		ruleId: "max-lines-per-function",
 		testPath: "./cases/all/max-lines-per-function.tsx",
