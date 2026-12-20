@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -138,7 +145,7 @@ function withFixture<T>(
 ): T {
 	ensureOxlintPluginBuilt();
 
-	const directory = mkdtempSync(path.join(tmpdir(), "flawless-oxlint-"));
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "flawless-oxlint-")));
 	try {
 		const configPath = writeConfig(directory, rule, options, settings);
 		const filePath = path.join(directory, filename);
