@@ -26,7 +26,7 @@ const DEFAULT_MAX = 7;
 
 const messages = {
 	[MESSAGE_ID]:
-		"`{{directory}}` holds {{count}} source files directly (limit {{max}}), so its responsibilities are hard to see. Group them into subdirectories by responsibility.",
+		"`{{directory}}` holds {{count}} source files directly. Maximum allowed is {{max}}. Group them into subdirectories by responsibility.",
 };
 
 const schema: Array<JSONSchema.JSONSchema4> = [
@@ -47,12 +47,36 @@ const schema: Array<JSONSchema.JSONSchema4> = [
 // Adapted from landmines (https://github.com/interfere-inc/landmines/blob/abe23a5898f9823eebf57d63a323a5af8883e69b/packages/landmines/src/rules/max-files-per-directory.ts,
 // https://github.com/interfere-inc/landmines/blob/abe23a5898f9823eebf57d63a323a5af8883e69b/packages/landmines/src/lib/size-policy.ts).
 // MIT License. Copyright (c) 2026 Interfere, Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights to
+// use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+// of the Software, and to permit persons to whom the Software is furnished to do
+// so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 const SOURCE_EXTENSION = /\.[cm]?[jt]sx?$/u;
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
 const TEST_NAME = /\.(?:spec|spec-d|test|test-d|e2e|test-utils|fixture)\.[cm]?[jt]sx?$/u;
 const GENERATED_NAME = /(?:^|[.-])generated(?:[.-]|$)/u;
-const TEST_DIRECTORIES = new Set(["__tests__", "e2e", "test", "tests"]);
-const GENERATED_DIRECTORIES = new Set(["__generated__", "generated"]);
+const EXCLUDED_DIRECTORIES = new Set([
+	"__generated__",
+	"__tests__",
+	"e2e",
+	"generated",
+	"test",
+	"tests",
+]);
 
 function isCountedName(name: string): boolean {
 	return (
@@ -64,9 +88,7 @@ function isCountedName(name: string): boolean {
 }
 
 function isExcludedDirectory(segments: ReadonlyArray<string>): boolean {
-	return segments.some(
-		(segment) => TEST_DIRECTORIES.has(segment) || GENERATED_DIRECTORIES.has(segment),
-	);
+	return segments.some((segment) => EXCLUDED_DIRECTORIES.has(segment));
 }
 
 function createOnce(context: FlawlessRuleContext<MessageIds, Options>): FlawlessRuleListener {
@@ -79,8 +101,8 @@ function createOnce(context: FlawlessRuleContext<MessageIds, Options>): Flawless
 			}
 
 			const directory = path.dirname(filename);
-			const relativeDirectory = path.relative(context.cwd, directory);
-			if (isExcludedDirectory(relativeDirectory.split(path.sep))) {
+			const segments = path.relative(context.cwd, directory).split(path.sep);
+			if (isExcludedDirectory(segments)) {
 				return;
 			}
 
@@ -96,7 +118,7 @@ function createOnce(context: FlawlessRuleContext<MessageIds, Options>): Flawless
 			context.report({
 				data: {
 					count: siblings.length,
-					directory: relativeDirectory.split(path.sep).join("/") || ".",
+					directory: segments.join("/") || ".",
 					max,
 				},
 				loc: { end: { column: 0, line: 1 }, start: { column: 0, line: 1 } },

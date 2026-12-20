@@ -20,12 +20,14 @@ describe(affectedRules, () => {
 			affectedRules([
 				"benchmark/cases/all/no-reflect-get.tsx",
 				"benchmark/cases/floating-literals.ts",
+				"benchmark/cases/max-files-per-directory/a.tsx",
 				"benchmark/cases/realistic.ts",
 				"benchmark/cases/typed/annotation-dense.ts",
 				"benchmark/cases/typed/assertion-mixed.ts",
 			]),
 		).toStrictEqual([
 			"arrow-return-style",
+			"max-files-per-directory",
 			"no-floating-point-equality",
 			"no-incompatible-assertion-types",
 			"no-redundant-type-annotation",

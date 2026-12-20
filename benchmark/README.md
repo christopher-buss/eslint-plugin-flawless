@@ -68,6 +68,9 @@ sub-millisecond noise. A rule that only reports with options (naming-convention,
 …) passes them through the manifest, mirroring its eslint config shape. A typed
 rule (no-ignored-return, no-conditional-empty-object-spread) points at a fixture in `cases/typed/` instead, so it
 gets a program; `scaling.ts` builds one for every fixture there.
+`max-files-per-directory` reports only on the file that sorts first in its
+directory, so its fixture lives in its own folder,
+`cases/max-files-per-directory/`.
 
 Coverage is enforced: `config.ts` cross-checks the manifest against the built
 plugin's rule list and, if a rule is neither profiled in detail, present in
@@ -191,7 +194,8 @@ posts the results as a single (auto-updated) PR comment.
 
 Only affected rules run. `affected-rules.mjs` diffs the PR against its base and
 maps each changed file to a rule: `src/rules/<rule>/**` and
-`benchmark/cases/all/<rule>.tsx` to that rule, `cases/floating-*.ts` to
+`benchmark/cases/all/<rule>.tsx` to that rule, `cases/max-files-per-directory/**`
+to `max-files-per-directory`, `cases/floating-*.ts` to
 `no-floating-point-equality`, `cases/typed/annotation-*.ts` to
 `no-redundant-type-annotation`, `cases/typed/assertion-*.ts` to
 `no-incompatible-assertion-types`, other `cases/*.ts` to `arrow-return-style`. Specs,

@@ -34,6 +34,8 @@ export interface RunOxlintOptions {
 	readonly rule: string;
 	/** Shared settings written to the generated `.oxlintrc.json`. */
 	readonly settings?: Readonly<Record<string, unknown>>;
+	/** Names of empty files written next to the linted file. */
+	readonly siblings?: ReadonlyArray<string>;
 }
 
 /**
@@ -131,7 +133,7 @@ function writeConfig(
 }
 
 function withFixture<T>(
-	{ code, filename, options, rule, settings }: RunOxlintOptions,
+	{ code, filename, options, rule, settings, siblings = [] }: RunOxlintOptions,
 	run: (fixture: OxlintFixture) => T,
 ): T {
 	ensureOxlintPluginBuilt();
@@ -141,6 +143,9 @@ function withFixture<T>(
 		const configPath = writeConfig(directory, rule, options, settings);
 		const filePath = path.join(directory, filename);
 		writeFileSync(filePath, code);
+		for (const sibling of siblings) {
+			writeFileSync(path.join(directory, sibling), "");
+		}
 
 		return run({ configPath, directory, filePath });
 	} finally {

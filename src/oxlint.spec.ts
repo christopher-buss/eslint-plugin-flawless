@@ -185,6 +185,22 @@ describe("oxlint integration", { timeout: 30_000 }, () => {
 		expect(whole.diagnostics[0]?.message).toContain("too many lines (6)");
 	});
 
+	it("max-files-per-directory reports a directory over the limit", () => {
+		const { diagnostics } = runOxlint({
+			code: "",
+			filename: "a.ts",
+			options: [{ max: 1 }],
+			rule: "max-files-per-directory",
+			siblings: ["b.ts"],
+		});
+
+		expect(diagnostics).toHaveLength(1);
+		expect(diagnostics[0]?.code).toBe("flawless(max-files-per-directory)");
+		expect(diagnostics[0]?.message).toContain(
+			"`.` holds 2 source files directly. Maximum allowed is 1.",
+		);
+	});
+
 	it("prefer-parameter-destructuring reports body destructuring", () => {
 		const { diagnostics } = runOxlint({
 			code: "export function b(props: { id: number }) {\n\tconst { id } = props;\n\treturn id;\n}\n",

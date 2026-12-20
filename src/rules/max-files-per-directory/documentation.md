@@ -23,17 +23,19 @@ A file counts when it has one of these extensions: `.ts`, `.tsx`, `.mts`,
 - Generated files: the name has a `generated` segment, such as
   `schema.generated.ts`.
 
-The rule ignores a directory when a directory between the working directory and
-it is named `test`, `tests`, `__tests__`, `e2e`, `generated`, or
-`__generated__`.
+The rule ignores a directory when the directory itself, or a directory between
+the working directory and it, is named `test`, `tests`, `__tests__`, `e2e`,
+`generated`, or `__generated__`.
 
 The rule reads the directory from disk. It reports once per directory, at the
-start of the counted file that sorts first by name. The message names the
+start of the counted file that sorts first by name. Names sort by UTF-16 code
+unit, so uppercase letters sort before lowercase letters. The message names the
 directory relative to the working directory.
 
 This rule is a port of `max-files-per-directory` from
 [landmines](https://github.com/interfere-inc/landmines) (MIT). It has no
-allowlist, and it also excludes `.spec` and type test files.
+allowlist, and it also excludes `.spec` and type test files, and `.d.mts` and
+`.d.cts` declaration files as well as `.d.ts`.
 
 ## Examples
 

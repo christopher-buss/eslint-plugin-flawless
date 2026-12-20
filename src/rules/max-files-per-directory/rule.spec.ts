@@ -26,8 +26,8 @@ function fixture(directory: string, files: ReadonlyArray<string>): string {
 	return absolute;
 }
 
-function sources(count: number, extension = "ts"): Array<string> {
-	return Array.from({ length: count }, (_, index) => `f${index}.${extension}`);
+function sources(count: number): Array<string> {
+	return Array.from({ length: count }, (_, index) => `f${index}.ts`);
 }
 
 const atLimit = fixture("at-limit", sources(7));
@@ -55,6 +55,14 @@ const withSubdirectories = fixture("subdirectories", [
 	"nested/n0.ts",
 	"nested/n1.ts",
 ]);
+const overWithSubdirectories = fixture("subdirectories-over", [
+	...sources(8),
+	"nested/n0.ts",
+	"nested/n1.ts",
+]);
+const overWithExcludedFirst = fixture("excluded-first", [...sources(8), "a.d.ts", "a.spec.ts"]);
+const generatedNearMiss = fixture("generated-near-miss", [...sources(7), "generatedFoo.ts"]);
+const testNearMiss = fixture("test-near-miss", [...sources(7), "contest.ts"]);
 const mixedExtensions = fixture("extensions", [
 	"a.ts",
 	"b.tsx",
@@ -65,49 +73,129 @@ const mixedExtensions = fixture("extensions", [
 	"g.mjs",
 	"h.cjs",
 ]);
-const overInTestDirectory = fixture("tests", sources(8));
-const overInGeneratedDirectory = fixture("pkg/__generated__", sources(8));
+const overInExcludedDirectories = [
+	"test",
+	"tests",
+	"__tests__",
+	"e2e",
+	"generated",
+	"pkg/__generated__",
+	"tests/unit",
+].map((directory) => fixture(directory, sources(8)));
 const deep = fixture("src/deep", sources(3));
 
-function file(directory: string, name: string): string {
-	return path.join(directory, name);
-}
-
 const valid: Array<ValidTestCase> = [
-	{ filename: file(atLimit, "f0.ts"), code: "" },
-	{ filename: file(withExclusions, "f0.ts"), code: "" },
-	{ filename: file(withSubdirectories, "f0.ts"), code: "" },
-	{ filename: file(overLimit, "f1.ts"), code: "" },
-	{ filename: file(withExclusions, "a.spec.ts"), code: "" },
-	{ filename: file(overInTestDirectory, "f0.ts"), code: "" },
-	{ filename: file(overInGeneratedDirectory, "f0.ts"), code: "" },
-	{ filename: file(withExclusions, "a.d.ts"), code: "" },
-	{ filename: file(deep, "f0.ts"), code: "", options: [{ max: 3 }] },
+	{ filename: path.join(atLimit, "f0.ts"), code: "" },
+	{ filename: path.join(withExclusions, "f0.ts"), code: "" },
+	{ filename: path.join(withSubdirectories, "f0.ts"), code: "" },
+	{ filename: path.join(overLimit, "f1.ts"), code: "" },
+	{ filename: path.join(overWithExcludedFirst, "a.spec.ts"), code: "" },
+	...overInExcludedDirectories.map((directory) => {
+		return { code: "", filename: path.join(directory, "f0.ts") };
+	}),
+	{ filename: path.join(overWithExcludedFirst, "a.d.ts"), code: "" },
+	{ filename: path.join(deep, "f0.ts"), code: "", options: [{ max: 3 }] },
 ];
 
 const invalid: Array<InvalidTestCase> = [
 	{
-		filename: file(overLimit, "f0.ts"),
+		filename: path.join(overLimit, "f0.ts"),
 		code: "",
 		errors: [
 			{
 				column: 1,
 				data: { count: 8, directory: "over-limit", max: 7 },
+				endColumn: 1,
+				endLine: 1,
 				line: 1,
 				messageId,
 			},
 		],
 	},
 	{
-		filename: file(mixedExtensions, "a.ts"),
+		filename: path.join(mixedExtensions, "a.ts"),
 		code: "",
-		errors: [{ data: { count: 8, directory: "extensions", max: 7 }, messageId }],
+		errors: [
+			{
+				column: 1,
+				data: { count: 8, directory: "extensions", max: 7 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
 	},
 	{
-		filename: file(deep, "f0.ts"),
+		filename: path.join(deep, "f0.ts"),
 		code: "",
 		options: [{ max: 2 }],
-		errors: [{ data: { count: 3, directory: "src/deep", max: 2 }, messageId }],
+		errors: [
+			{
+				column: 1,
+				data: { count: 3, directory: "src/deep", max: 2 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
+	},
+	{
+		filename: path.join(overWithSubdirectories, "f0.ts"),
+		code: "",
+		errors: [
+			{
+				column: 1,
+				data: { count: 8, directory: "subdirectories-over", max: 7 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
+	},
+	{
+		filename: path.join(overWithExcludedFirst, "f0.ts"),
+		code: "",
+		errors: [
+			{
+				column: 1,
+				data: { count: 8, directory: "excluded-first", max: 7 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
+	},
+	{
+		filename: path.join(generatedNearMiss, "f0.ts"),
+		code: "",
+		errors: [
+			{
+				column: 1,
+				data: { count: 8, directory: "generated-near-miss", max: 7 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
+	},
+	{
+		filename: path.join(testNearMiss, "contest.ts"),
+		code: "",
+		errors: [
+			{
+				column: 1,
+				data: { count: 8, directory: "test-near-miss", max: 7 },
+				endColumn: 1,
+				endLine: 1,
+				line: 1,
+				messageId,
+			},
+		],
 	},
 ];
 

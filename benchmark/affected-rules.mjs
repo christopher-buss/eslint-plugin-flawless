@@ -62,6 +62,11 @@ export function affectedRules(files) {
 			continue;
 		}
 
+		if (/^benchmark\/cases\/max-files-per-directory\//.test(file)) {
+			rules.add("max-files-per-directory");
+			continue;
+		}
+
 		const typed = /^benchmark\/cases\/typed\/(no-ignored-return|no-conditional-empty-object-spread)\.ts$/.exec(
 			file,
 		)?.[1];
