@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -34,6 +41,8 @@ export interface RunOxlintOptions {
 	readonly rule: string;
 	/** Shared settings written to the generated `.oxlintrc.json`. */
 	readonly settings?: Readonly<Record<string, unknown>>;
+	/** Names of empty files written next to the linted file. */
+	readonly siblings?: ReadonlyArray<string>;
 }
 
 /**
@@ -131,16 +140,19 @@ function writeConfig(
 }
 
 function withFixture<T>(
-	{ code, filename, options, rule, settings }: RunOxlintOptions,
+	{ code, filename, options, rule, settings, siblings = [] }: RunOxlintOptions,
 	run: (fixture: OxlintFixture) => T,
 ): T {
 	ensureOxlintPluginBuilt();
 
-	const directory = mkdtempSync(path.join(tmpdir(), "flawless-oxlint-"));
+	const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "flawless-oxlint-")));
 	try {
 		const configPath = writeConfig(directory, rule, options, settings);
 		const filePath = path.join(directory, filename);
 		writeFileSync(filePath, code);
+		for (const sibling of siblings) {
+			writeFileSync(path.join(directory, sibling), "");
+		}
 
 		return run({ configPath, directory, filePath });
 	} finally {

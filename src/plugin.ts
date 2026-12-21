@@ -9,6 +9,7 @@ import { filenameMatchDefaultExport } from "./rules/filename-match-default-expor
 import { jsxShorthandBoolean } from "./rules/jsx-shorthand-boolean/rule.ts";
 import { jsxShorthandFragment } from "./rules/jsx-shorthand-fragment/rule.ts";
 import { maxCommentLength } from "./rules/max-comment-length/rule.ts";
+import { maxFilesPerDirectory } from "./rules/max-files-per-directory/rule.ts";
 import { maxLinesPerFunction } from "./rules/max-lines-per-function/rule.ts";
 import { namingConvention } from "./rules/naming-convention/rule.ts";
 import { noConditionalEmptyObjectSpread } from "./rules/no-conditional-empty-object-spread/rule.ts";
@@ -63,6 +64,7 @@ export type PluginRules = {
 	"jsx-shorthand-boolean": typeof jsxShorthandBoolean;
 	"jsx-shorthand-fragment": typeof jsxShorthandFragment;
 	"max-comment-length": typeof maxCommentLength;
+	"max-files-per-directory": typeof maxFilesPerDirectory;
 	"max-lines-per-function": typeof maxLinesPerFunction;
 	"naming-convention": typeof namingConvention;
 	"no-conditional-empty-object-spread": typeof noConditionalEmptyObjectSpread;
@@ -145,6 +147,7 @@ export const plugin: FlawlessPlugin = {
 		"jsx-shorthand-boolean": jsxShorthandBoolean,
 		"jsx-shorthand-fragment": jsxShorthandFragment,
 		"max-comment-length": maxCommentLength,
+		"max-files-per-directory": maxFilesPerDirectory,
 		"max-lines-per-function": maxLinesPerFunction,
 		"naming-convention": namingConvention,
 		"no-conditional-empty-object-spread": noConditionalEmptyObjectSpread,
