@@ -184,6 +184,13 @@ const invalid: Array<InvalidTestCase> = [
 		`,
 		errors: [{ messageId: "ignoredReturn" }],
 	},
+	{
+		code: unindent`
+			declare global { interface String { shout(): string } }
+			text.trim();
+		`,
+		errors: [{ messageId: "ignoredReturn" }],
+	},
 	// A callback whose work is discarded with the array still reports.
 	{
 		code: "list.map((x) => { save(x); return x; });",
@@ -341,6 +348,16 @@ run({
 			declare const geo: GeoMap;
 			geo.has("a");
 			list.pick();
+		`,
+		// The project's own `ReadonlyMap` inherits `set` from the library `Map`.
+		unindent`
+			declare const dict: Map<string, number>;
+			dict.set("a", 1);
+		`,
+		// A type alias named `ReadonlySet` is not the readonly interface.
+		unindent`
+			declare const tags: Set<string>;
+			tags.add("a");
 		`,
 		'text.gsub("a", (match) => match);',
 		// A namespace member returning void, or one the entry does not list.

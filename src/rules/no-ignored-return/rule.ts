@@ -16,7 +16,7 @@ import type {
 	Type,
 	TypeChecker,
 } from "typescript";
-import { isExternalModule, isFunctionLike, isInterfaceDeclaration, TypeFlags } from "typescript";
+import { isExternalModule, isFunctionLike, SymbolFlags, TypeFlags } from "typescript";
 
 import type { FlawlessRuleContext, FlawlessRuleListener, FlawlessRuleModule } from "../../util.ts";
 import { createFlawlessRule } from "../../util.ts";
@@ -360,39 +360,9 @@ function hasMutableArrayParameter(checker: TypeChecker, declaration: Declaration
 }
 
 /**
- * Adds the {@link DERIVED_SOURCES} interfaces declared at the top level of one
- * library file, keeping the first symbol found for each kind.
- *
- * @param checker - The type checker.
- * @param file - The library file to read.
- * @param found - The interfaces found so far, updated in place.
- */
-function addSourceInterfaces(
-	checker: TypeChecker,
-	file: SourceFile,
-	found: Map<Kind, TsSymbol>,
-): void {
-	// Only a global script declares the global interfaces.
-	for (const statement of file.statements) {
-		if (!isInterfaceDeclaration(statement)) {
-			continue;
-		}
-
-		const kind = DERIVED_SOURCES.get(statement.name.text);
-		if (kind === undefined || found.has(kind)) {
-			continue;
-		}
-
-		const symbol = checker.getSymbolAtLocation(statement.name);
-		if (symbol !== undefined) {
-			found.set(kind, symbol);
-		}
-	}
-}
-
-/**
- * The global library interfaces named in {@link DERIVED_SOURCES}, read from the
- * top level of each library file.
+ * The global library interfaces named in {@link DERIVED_SOURCES}. An interface
+ * that only the project declares is left out, because it can inherit mutating
+ * methods from a library type.
  *
  * @param program - The program that owns the checked files.
  * @param checker - The type checker.
@@ -400,12 +370,15 @@ function addSourceInterfaces(
  */
 function findSourceInterfaces(program: Program, checker: TypeChecker): Map<Kind, TsSymbol> {
 	const found = new Map<Kind, TsSymbol>();
-	for (const file of program.getSourceFiles()) {
-		if (!isLibraryFile(program, file)) {
-			continue;
+	for (const [name, kind] of DERIVED_SOURCES) {
+		const symbol = checker.resolveName(name, undefined, SymbolFlags.Interface, false);
+		const isLibraryType =
+			symbol?.getDeclarations()?.some((declaration) => {
+				return isLibraryDeclaration(program, declaration);
+			}) === true;
+		if (symbol !== undefined && isLibraryType) {
+			found.set(kind, symbol);
 		}
-
-		addSourceInterfaces(checker, file, found);
 	}
 
 	return found;
